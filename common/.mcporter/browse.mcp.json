@@ -1,0 +1,8 @@
+{
+  "browse": {
+    "command": "browse",
+    "args": ["mcp"],
+    "lifecycle": "keep-alive",
+    "description": "Drive this machine's real Brave with OpenCode Browse. The relay listens on 127.0.0.1 only."
+  }
+}

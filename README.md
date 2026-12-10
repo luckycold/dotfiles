@@ -360,6 +360,15 @@ The shared adapter exposes `kagi-ken,context7,gh_grep,gitlab,mem0` by default. S
 
 On a desktop with Cua Driver installed, include `cua-driver` in the host's `MCPORTER_SERVERS` to expose desktop tools through the same bridge. The driver daemon needs the desktop session environment and explicit approval before attaching to an existing browser profile.
 
+OpenCode Browse is stdio-only (`browse mcp`, no `--tools`, so the CLI default applies) and is omitted from the shared template. `init-env-secrets` (including the run inside `update-dotfiles --yes`) adds a `browse` server to the rendered registry only when this machine has the CLI: `$HOME/.local/bin/browse` if that file is executable, otherwise `browse` on `PATH`. The xdg-utils command of the same name is ignored. The rendered `command` is that absolute path. The same refresh removes the server when the CLI is not installed, so other machines do not list it and do not try to start it. `mcporter-mcp` includes `browse` when the rendered registry has that server, including when `MCPORTER_SERVERS` replaces the default set. Do not register Browse on OpenCode, Claude, Codex, or Zed directly.
+
+The relay stays on `127.0.0.1`. Do not publish it with `browse set hostname 0.0.0.0` or `browse install --remote`. Agent tabs open in the background and do not take focus. `browse show` only brings forward a tab that is already waiting on a handoff. `--readOnly` is not a security boundary: `eval` and `webmcp` still run page JavaScript that can read, change, and navigate the page. A bot challenge goes to Luke through `handoff`; do not solve it or retry it in a loop.
+
+```bash
+update-dotfiles --yes
+mcporter --config ~/.mcporter/mcporter.json list browse
+```
+
 Authenticate OAuth-backed servers with `mcporter --config ~/.mcporter/mcporter.json config login <server>`. This avoids the keep-alive authentication error in MCPorter 0.14.2's direct `auth` command. NetBox uses the upstream Python server through `uvx`, installed with mise, so it does not require Docker access.
 
 ### Personal skill self-learning
