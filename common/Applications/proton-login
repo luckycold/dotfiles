@@ -39,7 +39,8 @@ is_expired_session_error() {
 reset_local_session() {
     local data_dir="$HOME/.local/share/proton-pass-cli"
     local session_dir="$data_dir/.session"
-    local backup_dir="$data_dir/.session-corrupt-$(date +%Y%m%d-%H%M%S)"
+    local backup_dir
+    backup_dir="$data_dir/.session-corrupt-$(date +%Y%m%d-%H%M%S)"
 
     echo "Resetting local Proton Pass session data..."
     pass-cli logout --force >/dev/null 2>&1 || true

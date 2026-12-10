@@ -1,0 +1,14 @@
+name: check-shell
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  shell-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run shell syntax, ShellCheck, and regression checks
+        run: bash .github/scripts/check-shell.sh
