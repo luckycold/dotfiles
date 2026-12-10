@@ -24,6 +24,7 @@ resume_signal_pending=0
 last_check=
 last_tick=
 transient_login_failures=0
+keyring_locked=0
 
 auth_notify_pending() {
   pgrep -u "$(id -u)" -f '(^|/)notify-send --urgency=critical --app-name=Proton Pass' >/dev/null 2>&1
@@ -261,6 +262,11 @@ do_login() {
     return 5
   fi
 
+  if [ "$rc" -eq 6 ]; then
+    echo "Keyring is locked; deferring login until unlocked."
+    return 6
+  fi
+
   if verify_login_ready; then
     pkill -u "$(id -u)" -f '[n]otify-send --urgency=critical --app-name=Proton Pass' >/dev/null 2>&1 || true
     [ "$notify_transient" -eq 1 ] && notify "Proton Pass" "Login verified. Ready."
@@ -340,11 +346,18 @@ record_login_result() {
 
   if [ "$rc" -eq 0 ]; then
     transient_login_failures=0
+    keyring_locked=0
     last_check=$now
+  elif [ "$rc" -eq 6 ]; then
+    keyring_locked=1
+    echo "Keyring locked, retrying in ${LOGIN_RETRY_INTERVAL}s..."
+    last_check=$((now - HEALTHCHECK_INTERVAL + LOGIN_RETRY_INTERVAL))
   elif [ "$rc" -ge 2 ] && [ "$rc" -le 5 ]; then
+    keyring_locked=0
     echo "Authentication failed, retrying in ${AUTH_FAILURE_RETRY_INTERVAL}s..."
     last_check=$((now - HEALTHCHECK_INTERVAL + AUTH_FAILURE_RETRY_INTERVAL))
   else
+    keyring_locked=0
     if [ "$is_initial" -eq 1 ]; then
       echo "Initial login failed, retrying in ${LOGIN_RETRY_INTERVAL}s..."
       transient_login_failures=$((transient_login_failures + 1))
@@ -405,6 +418,11 @@ main() {
         run_resume_healthcheck
         resume_signal_pending=0
         did_resume_check=1
+      elif [ "$keyring_locked" -eq 1 ] && [[ "$line" == *SessionNew* ]]; then
+        echo "New login session detected while keyring was locked, checking login..."
+        sleep 2
+        healthcheck 0
+        record_login_result "$?" 0
       fi
     elif [ "$read_rc" -eq 1 ]; then
       echo "login1 monitor ended, restarting..."

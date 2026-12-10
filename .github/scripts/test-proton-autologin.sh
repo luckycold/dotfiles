@@ -47,8 +47,19 @@ EOF
 #!/usr/bin/env bash
 exit 0
 EOF
+  cat > "$dir/busctl" <<'EOF'
+#!/usr/bin/env bash
+if [ "${STUB_KEYRING_LOCKED:-false}" = "true" ]; then
+  echo "b true"
+else
+  echo "b false"
+fi
+EOF
   cat > "$dir/secret-tool" <<'EOF'
 #!/usr/bin/env bash
+if [ -n "${STUB_SECRET_TOOL_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$STUB_SECRET_TOOL_LOG"
+fi
 exit 1
 EOF
   cat > "$dir/notify-send" <<'EOF'
@@ -269,10 +280,97 @@ EOF
   pass "t4: monitor debounces duplicate critical --wait toasts ($login_count retries -> 1 toast)"
 }
 
+# Test 5: locked keyring in proton-login must exit 6 (not 5) without calling secret-tool or emitting a toast.
+test_locked_keyring_exits_6() {
+  local home_dir notify_log secret_log rc=0
+  home_dir=$(setup_fake_home t5)
+  notify_log="$home_dir/notify.log"
+  secret_log="$home_dir/secret-tool.log"
+  : > "$notify_log"
+  : > "$secret_log"
+
+  HOME="$home_dir" \
+    STUB_NOTIFY_LOG="$notify_log" \
+    STUB_SECRET_TOOL_LOG="$secret_log" \
+    STUB_KEYRING_LOCKED=true \
+    KEYRING_WAIT_SECONDS=0 \
+    PROTON_PASS_ENV_FILE="$home_dir/nonexistent-env" \
+    "$proton_login" >/dev/null 2>&1 || rc=$?
+
+  if [ "$rc" -ne 6 ]; then
+    fail "t5: expected proton-login exit 6 when keyring is locked, got $rc"
+    return
+  fi
+  if [ -s "$secret_log" ]; then
+    fail "t5: proton-login called secret-tool while keyring was locked: $(cat "$secret_log")"
+    return
+  fi
+  if [ -s "$notify_log" ]; then
+    fail "t5: proton-login emitted a toast while keyring was locked: $(cat "$notify_log")"
+    return
+  fi
+  pass "t5: proton-login exits 6 without calling secret-tool or sending a toast when keyring is locked"
+}
+
+# Test 6: monitor retries rc=6 (locked keyring) on LOGIN_RETRY_INTERVAL without notifying
+# or applying the long AUTH_FAILURE_RETRY_INTERVAL backoff.
+test_monitor_locked_keyring_retries_silently() {
+  local home_dir notify_log login_log fake_login fake_web mon_pid login_count notify_count
+  home_dir=$(setup_fake_home t6)
+  notify_log="$home_dir/notify.log"
+  login_log="$home_dir/login.log"
+  fake_login="$home_dir/Applications/proton-login"
+  fake_web="$home_dir/Applications/proton-pass-web-login"
+  : > "$notify_log"
+  : > "$login_log"
+
+  cat > "$fake_login" <<'EOF'
+#!/usr/bin/env bash
+echo "attempt" >> "${STUB_LOGIN_LOG:?}"
+exit 6
+EOF
+  cat > "$fake_web" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  chmod +x "$fake_login" "$fake_web"
+
+  HOME="$home_dir" \
+    STUB_NOTIFY_LOG="$notify_log" \
+    STUB_LOGIN_LOG="$login_log" \
+    STUB_NOTIFY_HOLD_SECONDS=0 \
+    PROTON_LOGIN="$fake_login" \
+    WEB_LOGIN_HELPER="$fake_web" \
+    HEALTHCHECK_INTERVAL=10 \
+    LOGIN_RETRY_INTERVAL=1 \
+    AUTH_FAILURE_RETRY_INTERVAL=60 \
+    "$monitor" >/dev/null 2>&1 &
+  mon_pid=$!
+
+  sleep 3
+  kill "$mon_pid" 2>/dev/null || true
+  wait "$mon_pid" 2>/dev/null || true
+
+  login_count=$(wc -l < "$login_log")
+  notify_count=$(wc -l < "$notify_log")
+
+  if [ "$login_count" -lt 2 ]; then
+    fail "t6: expected >=2 retries under LOGIN_RETRY_INTERVAL=1 for locked keyring, got $login_count"
+    return
+  fi
+  if [ "$notify_count" -ne 0 ]; then
+    fail "t6: expected 0 notifications while keyring is locked, got $notify_count"
+    return
+  fi
+  pass "t6: monitor retries locked keyring silently ($login_count attempts, 0 notifications in 3s)"
+}
+
 test_missing_pat_no_duplicate_toast
 test_env_file_pat_fallback
 test_monitor_hard_auth_backoff
 test_monitor_debounces_pending_auth_toast
+test_locked_keyring_exits_6
+test_monitor_locked_keyring_retries_silently
 
 if [ "$failures" -ne 0 ]; then
   echo "Proton autologin tests failed ($failures failure(s))." >&2

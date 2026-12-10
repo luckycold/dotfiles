@@ -73,34 +73,62 @@ has_pass_access() {
     [ "$vaults" != '{"vaults":[]}' ] || [ "$shares" != '{"shares":[]}' ]
 }
 
+is_keyring_locked() {
+    command -v busctl &>/dev/null || return 1
+
+    local locked
+    locked="$(busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked 2>/dev/null)" ||
+        locked="$(busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked 2>/dev/null)" ||
+        return 1
+
+    [ "$locked" = "b true" ]
+}
+
 lookup_keyring_secret() {
     local secret_type="$1"
     local i value
 
-    value="$(secret-tool lookup service proton-pass type "$secret_type" 2>/dev/null)"
-    if [ -n "$value" ]; then
-        printf '%s' "$value"
-        return 0
-    fi
-
     # A later env-file fallback may already have the PAT. Don't block 90s on
-    # every retry when the keyring is unlocked but empty.
+    # every retry when the keyring is locked or empty.
     if [ "$secret_type" = pat ] && [ -r "${PROTON_PASS_ENV_FILE:-$HOME/.config/proton-pass-cli/env}" ]; then
+        if ! is_keyring_locked; then
+            value="$(secret-tool lookup service proton-pass type "$secret_type" 2>/dev/null)"
+            if [ -n "$value" ]; then
+                printf '%s' "$value"
+                return 0
+            fi
+        fi
         return 1
     fi
 
-    for i in $(seq 1 "$KEYRING_WAIT_SECONDS"); do
+    if ! is_keyring_locked; then
         value="$(secret-tool lookup service proton-pass type "$secret_type" 2>/dev/null)"
         if [ -n "$value" ]; then
             printf '%s' "$value"
             return 0
         fi
+    fi
 
+    for i in $(seq 1 "$KEYRING_WAIT_SECONDS"); do
         if [ "$i" -eq 1 ]; then
-            echo "Waiting for keyring secret '$secret_type' (up to ${KEYRING_WAIT_SECONDS}s)..."
+            if is_keyring_locked; then
+                echo "Keyring is locked; waiting for unlock (up to ${KEYRING_WAIT_SECONDS}s)..." >&2
+            else
+                echo "Waiting for keyring secret '$secret_type' (up to ${KEYRING_WAIT_SECONDS}s)..." >&2
+            fi
         fi
 
         sleep 1
+
+        if is_keyring_locked; then
+            continue
+        fi
+
+        value="$(secret-tool lookup service proton-pass type "$secret_type" 2>/dev/null)"
+        if [ -n "$value" ]; then
+            printf '%s' "$value"
+            return 0
+        fi
     done
 
     return 1
@@ -182,6 +210,10 @@ if [ -z "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then
 fi
 
 if [ -z "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then
+    if is_keyring_locked; then
+        echo "🔒 Keyring is locked; waiting for desktop login to unlock it."
+        exit 6
+    fi
     msg="PAT/key missing in keyring and env file. Run proton-pass-update-secret pat (paste PAT or agent key) or proton-pass-web-login (mint from user login)."
     echo "❌ $msg"
     # The autologin monitor already emits one actionable notification.
@@ -200,6 +232,13 @@ if [ "$LOGIN_STATUS" -ne 0 ] && is_local_db_error "$LOGIN_OUTPUT"; then
     PROTON_PASS_PERSONAL_ACCESS_TOKEN="$(extract_pat "$(lookup_keyring_secret pat)")"
     if [ -z "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then
         PROTON_PASS_PERSONAL_ACCESS_TOKEN="$(lookup_env_pat)"
+    fi
+    if [ -z "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then
+        if is_keyring_locked; then
+            echo "🔒 Keyring is locked; waiting for desktop login to unlock it."
+            exit 6
+        fi
+        exit 5
     fi
     LOGIN_OUTPUT="$(PROTON_PASS_PERSONAL_ACCESS_TOKEN="$PROTON_PASS_PERSONAL_ACCESS_TOKEN" pass-cli login 2>&1)"
     LOGIN_STATUS=$?
