@@ -11,4 +11,4 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Check common/ for user-specific or root-only paths
-        run: python3 scripts/check-common-paths.py
+        run: python3 .github/scripts/check-common-paths.py
