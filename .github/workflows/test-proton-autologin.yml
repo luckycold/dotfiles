@@ -1,0 +1,14 @@
+name: test-proton-autologin
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  proton-autologin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run Proton Pass autologin backoff and notification tests
+        run: bash .github/scripts/test-proton-autologin.sh
