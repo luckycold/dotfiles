@@ -182,7 +182,7 @@ if [ -z "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then
 fi
 
 if [ -z "$PROTON_PASS_PERSONAL_ACCESS_TOKEN" ]; then
-    msg="PAT missing in keyring and env file. Store a host-specific token (not the box Agent Key) with: secret-tool store --label='Proton Pass Personal Access Token' service proton-pass type pat"
+    msg="PAT/key missing in keyring and env file. Run proton-pass-update-secret pat (paste PAT or agent key) or proton-pass-web-login (mint from user login)."
     echo "❌ $msg"
     # The autologin monitor already emits one actionable notification.
     # Do not send a second critical toast on every retry.

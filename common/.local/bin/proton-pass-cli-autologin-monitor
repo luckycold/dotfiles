@@ -26,7 +26,7 @@ last_tick=
 transient_login_failures=0
 
 auth_notify_pending() {
-  pgrep -u "$(id -u)" -f 'notify-send --urgency=critical --app-name=Proton Pass' >/dev/null 2>&1
+  pgrep -u "$(id -u)" -f '(^|/)notify-send --urgency=critical --app-name=Proton Pass' >/dev/null 2>&1
 }
 
 notify() {
@@ -65,16 +65,12 @@ notify_auth_action() {
     } &
     ;;
   web)
-    if [ "$extra" = require-web-helper ] && [ ! -x "$WEB_LOGIN_HELPER" ]; then
-      notify "$title" "$msg" critical
-      return
-    fi
     {
       local action
-      action="$(notify-send --urgency=critical --app-name="Proton Pass" --action="default=Run web login" --action="pat=Store PAT" --wait "$title" "$msg" 2>/dev/null)"
+      action="$(notify-send --urgency=critical --app-name="Proton Pass" --action="default=Paste existing key" --action="paste=Paste existing key" --action="login=Mint from user login" --wait "$title" "$msg" 2>/dev/null)"
       case "$action" in
-      default) [ -x "$WEB_LOGIN_HELPER" ] && "$WEB_LOGIN_HELPER" >/dev/null 2>&1 & ;;
-      pat) [ -x "$SECRET_UPDATE_HELPER" ] && "$SECRET_UPDATE_HELPER" pat >/dev/null 2>&1 & ;;
+      default|paste) [ -x "$SECRET_UPDATE_HELPER" ] && "$SECRET_UPDATE_HELPER" pat >/dev/null 2>&1 & ;;
+      login) [ -x "$WEB_LOGIN_HELPER" ] && "$WEB_LOGIN_HELPER" >/dev/null 2>&1 & ;;
       esac
     } &
     ;;
@@ -87,12 +83,12 @@ notify_secret_action() {
 
 notify_interactive_auth_action() {
   notify_auth_action web \
-    "Proton Pass Login Rejected" \
-    "PAT login failed. Click to refresh Proton Pass auth in the web UI."
+    "Proton Pass Key Required" \
+    "Stored key was rejected. Paste an existing key or mint one from user login."
 }
 
 notify_web_login_action() {
-  notify_auth_action web "$1" "$2" require-web-helper
+  notify_auth_action web "$1" "$2"
 }
 
 is_agent_active() {
@@ -261,11 +257,12 @@ do_login() {
   fi
 
   if [ "$rc" -eq 5 ]; then
-    notify_web_login_action "Proton Pass Login Required" "Click to refresh Proton Pass auth in the web UI."
+    notify_web_login_action "Proton Pass Key Required" "Paste a PAT/agent key directly or mint one from user login."
     return 5
   fi
 
   if verify_login_ready; then
+    pkill -u "$(id -u)" -f '[n]otify-send --urgency=critical --app-name=Proton Pass' >/dev/null 2>&1 || true
     [ "$notify_transient" -eq 1 ] && notify "Proton Pass" "Login verified. Ready."
     # A live socket can belong to an agent still holding the rejected session.
     # Reload its client after login recovery rather than trusting socket health.

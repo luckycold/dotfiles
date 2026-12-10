@@ -3,8 +3,8 @@
 PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 export PATH
 
-# shellcheck disable=SC2016 # executed inside the launched bash -lc
-run_web_login='set -u
+read -r -d '' run_web_login <<'PROTON_WEB_LOGIN_EOF' || true
+set -u
 
 prompt_default() {
   local prompt="$1" default_value="$2" value
@@ -12,26 +12,34 @@ prompt_default() {
   printf "%s" "${value:-$default_value}"
 }
 
-echo "This will refresh Proton Pass auth for the systemd autologin and SSH signing agent."
-echo "It will create a Proton Pass agent token with access to the vault containing your SSH key."
+extract_pat() {
+  printf "%s" "$1" | tr -d "[:space:]" | grep -Eo "pst_[A-Za-z0-9_-]+::[A-Za-z0-9_-]+" | head -n 1
+}
+
+echo "This will configure a simple Proton Pass personal access token (no reason required)"
+echo "for systemd autologin and the SSH signing agent."
 echo
 
-vault_name="$(prompt_default "Vault to grant to the agent token" "Main")"
+vault_input="$(prompt_default "Vaults to grant ('all' or comma-separated names)" "all")"
 host_name="${HOSTNAME:-}"
 if [ -z "$host_name" ] && [ -r /etc/hostname ]; then
   IFS= read -r host_name < /etc/hostname || true
 fi
-agent_name="$(prompt_default "Agent token name" "${host_name:-steamdeck}-systemd")"
-expiration="$(prompt_default "Agent token expiration (1d, 1w, 1m, 3m, 6m, 1y)" "1y")"
+pat_name="$(prompt_default "Token name" "${host_name:-steamdeck}-systemd")"
+expiration="$(prompt_default "Token expiration (1d, 1w, 1m, 3m, 6m, 1y)" "1y")"
 
 echo
-echo "Logging out of the current Proton Pass CLI session, then launching interactive login."
-pass-cli logout --force >/dev/null 2>&1 || true
-pass-cli login || {
-  echo "Interactive Proton Pass login failed."
-  read -rp "Press Enter to close..."
-  exit 1
-}
+if pass-cli info >/dev/null 2>&1 && pass-cli personal-access-token list >/dev/null 2>&1; then
+  echo "Reusing existing logged-in Proton Pass user session."
+else
+  echo "Logging out of any stale/token session, then launching interactive user login."
+  pass-cli logout --force >/dev/null 2>&1 || true
+  pass-cli login || {
+    echo "Interactive Proton Pass login failed."
+    read -rp "Press Enter to close..."
+    exit 1
+  }
+fi
 
 pass-cli info >/dev/null 2>&1 || {
   echo "Proton Pass login did not verify successfully."
@@ -40,30 +48,93 @@ pass-cli info >/dev/null 2>&1 || {
 }
 
 echo
-echo "Creating agent token $agent_name with viewer access to vault $vault_name."
-agent_output="$(pass-cli agent create --vault "$vault_name" --expiration "$expiration" "$agent_name" 2>&1)" || {
-  echo "Failed to create Proton Pass agent token."
-  printf "%s\n" "$agent_output"
-  read -rp "Press Enter to close..."
-  exit 1
-}
+echo "Creating personal access token $pat_name ($expiration)..."
+pat_output="$(pass-cli personal-access-token create --name "$pat_name" --expiration "$expiration" 2>&1)"
+pat_rc=$?
+if [ "$pat_rc" -ne 0 ]; then
+  echo "Create failed (token may already exist); trying renew..."
+  pat_output="$(pass-cli personal-access-token renew --personal-access-token-name "$pat_name" --expiration "$expiration" 2>&1)" || {
+    echo "Failed to create or renew Proton Pass personal access token."
+    printf "%s\n" "$pat_output"
+    read -rp "Press Enter to close..."
+    exit 1
+  }
+fi
 
-agent_token="$(printf "%s\n" "$agent_output" | tr -d "[:space:]" | grep -Eo "pst_[A-Za-z0-9_-]+::[A-Za-z0-9_-]+" | head -n 1)"
-if [ -z "$agent_token" ]; then
-  echo "Created the agent token, but could not parse the token value from pass-cli output."
-  echo "The token was not printed to avoid leaking it. Store it manually, then restart proton-pass-cli-autologin.service."
+pat_token="$(extract_pat "$pat_output")"
+if [ -z "$pat_token" ]; then
+  echo "Minted the token, but could not parse a pst_...::... value from pass-cli output."
+  echo "The token was not printed to avoid leaking it. Store it with proton-pass-update-secret pat."
   read -rp "Press Enter to close..."
   exit 1
 fi
 
-echo "Storing the new agent token in the local keyring."
-secret-tool clear service proton-pass type pat >/dev/null 2>&1 || true
-printf "%s" "$agent_token" | secret-tool store --label="Proton Pass Personal Access Token" service proton-pass type pat
-unset agent_token agent_output
+grant_vaults() {
+  local choice="$1"
+  local lower="${choice,,}"
+  if [ "$lower" = "all" ] || [ "$lower" = "*" ]; then
+    local vaults_json
+    vaults_json="$(pass-cli vault list --output json 2>&1)" || {
+      echo "Failed to list vaults:"
+      printf "%s\n" "$vaults_json"
+      return 1
+    }
+    local entries
+    entries="$(python3 -c '
+import json, sys
+data = json.load(sys.stdin)
+items = data.get("vaults", data) if isinstance(data, dict) else data
+for v in items:
+    if not isinstance(v, dict): continue
+    sid = v.get("share_id") or v.get("shareId") or ""
+    name = v.get("name") or v.get("title") or sid
+    if sid or name:
+        print(f"{sid}\t{name}")
+' <<<"$vaults_json")"
+    if [ -z "$entries" ]; then
+      echo "No vaults found to grant."
+      return 1
+    fi
+    while IFS=$'\t' read -r sid vname; do
+      [ -z "$sid" ] && [ -z "$vname" ] && continue
+      echo "Granting viewer access on vault $vname to $pat_name..."
+      if [ -n "$sid" ]; then
+        grant_output="$(pass-cli personal-access-token access grant --personal-access-token-name "$pat_name" --share-id "$sid" --role viewer 2>&1)"
+      else
+        grant_output="$(pass-cli personal-access-token access grant --personal-access-token-name "$pat_name" --vault-name "$vname" --role viewer 2>&1)"
+      fi
+      if [ $? -ne 0 ]; then
+        echo "Warning: vault grant for $vname returned non-zero (may already be granted):"
+        printf "%s\n" "$grant_output"
+      fi
+    done <<<"$entries"
+  else
+    local IFS=,
+    local v
+    for v in $choice; do
+      v="$(printf "%s" "$v" | sed -e "s/^[[:space:]]*//" -e "s/[[:space:]]*$//")"
+      [ -z "$v" ] && continue
+      echo "Granting viewer access on vault $v to $pat_name..."
+      if ! grant_output="$(pass-cli personal-access-token access grant --personal-access-token-name "$pat_name" --vault-name "$v" --role viewer 2>&1)"; then
+        echo "Warning: vault grant for $v returned non-zero (may already be granted):"
+        printf "%s\n" "$grant_output"
+      fi
+    done
+  fi
+}
 
-echo "Restarting Proton Pass autologin and SSH agent services."
+grant_vaults "$vault_input"
+
+echo "Storing the new personal access token in the local keyring."
+secret-tool clear service proton-pass type pat >/dev/null 2>&1 || true
+printf "%s" "$pat_token" | secret-tool store --label="Proton Pass Key (PAT or Agent Key)" service proton-pass type pat
+unset pat_token pat_output
+
+echo "Switching from user session to token session and restarting services..."
+pass-cli logout --force >/dev/null 2>&1 || true
+pkill -u "$(id -u)" -f "[n]otify-send --urgency=critical --app-name=Proton Pass" >/dev/null 2>&1 || true
+systemctl --user reset-failed proton-pass-cli-autologin.service proton-pass-cli-ssh-agent.service >/dev/null 2>&1 || true
 systemctl --user restart proton-pass-cli-autologin.service
-systemctl --user restart proton-pass-cli-ssh-agent.service
 
 echo
 echo "Verifying SSH agent identities."
@@ -78,9 +149,12 @@ for i in $(seq 1 60); do
     sleep 1
   fi
 done
-read -rp "Press Enter to close..."'
+read -rp "Press Enter to close..."
+PROTON_WEB_LOGIN_EOF
 
-if command -v xdg-terminal-exec >/dev/null 2>&1; then
+if [ -t 0 ] && [ -t 1 ]; then
+  bash -c "$run_web_login"
+elif command -v xdg-terminal-exec >/dev/null 2>&1; then
   xdg-terminal-exec bash -lc "$run_web_login"
 elif command -v konsole >/dev/null 2>&1; then
   konsole --hold -e bash -lc "$run_web_login"
