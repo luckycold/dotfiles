@@ -252,7 +252,7 @@ The repo is organised as Stow packages plus a few things Stow cannot manage clea
 - `common/.agents/AGENTS.md` - Luke's canonical cross-agent working agreement. Portable [Agent Skills](https://agentskills.io) live only in the external [`luckycold/agent-skills`](https://github.com/luckycold/agent-skills) repository and are installed into `~/.agents/skills`; no skills tree is tracked here. Each harness keeps its required global-instruction entry point.
 - `mac/` - macOS-only files (e.g. the iTerm2 plist, which must be hard-linked rather than symlinked).
 - `root/` - system files that are safe to manage with `sudo stow -t / root` (target `/`, not `$HOME`).
-- `bootstrap/` - host-specific setup that must be *copied* into place (not stowed): Limine post hooks, SDDM keyring PAM, host audio.
+- `bootstrap/` - host-specific setup that must be *copied* into place (not stowed): SDDM keyring PAM, host audio.
 - `.github/` - GitHub Actions (see Automation).
 
 ## Secret templates (`init-env-secrets`)
@@ -391,7 +391,7 @@ Private operational context is kept out of the portable skill packages. Agents r
 
 ## Omarchy Setup Notes
 
-This repo leaves hibernation setup to stock Omarchy. Use Omarchy's own setup and removal commands for hibernation rather than host-specific wrappers or custom Limine `noresume` policy.
+This repo leaves hibernation setup to stock Omarchy. Use Omarchy's own setup and removal commands for hibernation rather than host-specific wrappers or custom `noresume` boot policy.
 
 The one exception is the Thunderbolt eGPU (RX 6600 in the TREBLEET enclosure, behind the OWC Go Dock), which does not survive hibernation. Resuming with it attached reset the machine (`Previous system reset reason [0x08000800]: an uncorrected error caused a data fabric sync flood event`), and a resume that did get through hit an amdgpu/TTM NULL dereference (`ttm_lru_bulk_move_del`) seconds later. Hibernation works without the eGPU. Sandman's idle and lid Sleep request `suspend-then-hibernate` (Sandman writes its timer to `/etc/systemd/sleep.conf.d/90-sandman.conf`), so three drop-ins keep the eGPU out of hibernation:
 
@@ -432,7 +432,9 @@ The remaining Omarchy-specific pieces are:
 - The Docked hyprmoncfg profile stops wluma, sets the laptop backlight to 100%, and sets both external monitors to 100% using native `brightnessctl` and `ddcutil` commands. DDC matches manufacturer/model rather than connector or bus number, with a sleep multiplier of 2 for reliable responses. Stand alone starts wluma again. Both profiles call `personal/.local/bin/dock-brightness docked|standalone`: hyprmoncfg runs `exec` directly without a shell, so `;` chains in a profile are passed to the first program as arguments and the rest never runs. Keep multi-step hooks in that script. Profile `exec` fields replace the former laptop-curve helper; standalone learned data remains local.
 - `personal/.config/hypr/hypridle.conf` - install extra `hypridle` and enable its packaged service with `systemctl --user enable --now hypridle.service`. Disable Omarchy's duplicate idle service with `omarchy plugin disable omarchy.idle`, and turn off Sandman's Displays off timer (`omarchy-shell lgse.sandman setDisplay 0`). Sandman retains lid and sleep management. Hypridle starts the screensaver at 5 minutes, turns displays off at 10 minutes, and locks at 15 minutes. Its supported command fields ignore windowed Brave wake locks while preserving fullscreen Brave and other application inhibitors; the Stay Awake indicator is also respected. Input restores display power.
 - `personal/.config/hypr/autostart.lua` - desktop autostart, including Teams, Oneleet (`~/AppImages/oneleet.appimage`), Betterbird, Brave, Beeper, and Steam
-- `bootstrap/limine/` - Limine post hooks copied into `/etc/boot/hooks/post.d/`: `87-limine-theme` reapplies the black-and-white header palette from `/etc/limine-theme.conf` after every `limine-update` (including `omarchy-refresh-limine`) and before config checksum enrollment, `89-limine-default-linux-entry` keeps `default_entry` on the first Omarchy kernel, and `91-limine-sync-fallback` mirrors `limine_x64.efi` to `EFI/BOOT/BOOTX64.EFI`
+- `root/etc/mkinitcpio.conf.d/zz-clevis.conf` and `root/etc/mkinitcpio.conf.d/clevis_tpm2.conf` - Clevis TPM auto-unlock for the Omarchy initramfs (see [Clevis TPM auto-unlock (Secure Boot)](#clevis-tpm-auto-unlock-secure-boot))
+- `personal/.local/bin/tpm-reseal-here` - reseals a Clevis TPM2 slot for the boot setup the laptop is in right now
+- `root/etc/cmdline.d/amdgpu-panel-refresh.conf` - `amdgpu.dcdebugmask=0x410` for the Framework internal panel, in the systemd-boot command-line drop-in format
 - `root/etc/sddm.conf.d/zz-where-is-my-sddm.conf` and `root/usr/share/sddm/themes/where_is_my_sddm_theme/theme.conf.user` - SDDM theme selection, no autologin, and the matching black-and-white login colors
 - `bootstrap/sddm-gnome-keyring/` - root-owned SDDM PAM config that unlocks the GNOME keyring on login
 - `bootstrap/philosophia-audio/` - host-specific user-session bootstrap for disabling WirePlumber's headphone-removal media pause behavior on `philosophia`
@@ -444,40 +446,76 @@ mkdir -p ~/.agents ~/.claude ~/.grok
 stow -t ~ common
 stow -t ~ personal
 sudo stow -t / root
-sudo install -m 0644 bootstrap/limine/limine-theme.conf /etc/limine-theme.conf
-sudo install -m 0755 -t /etc/boot/hooks/post.d bootstrap/limine/hooks/*
-sudo limine-update
 sudo ./bootstrap/sddm-gnome-keyring/apply.sh
 ./bootstrap/philosophia-audio/apply.sh
 ```
 
-`limine-update` runs the hooks, re-enrolls the config checksum, and re-signs the loaders through sbctl. Never hand-edit the BLAKE2 hashes in `/boot/limine.conf`.
-
-Secure Boot uses this machine's own sbctl keyset; `sbctl verify` should be clean after every `limine-update`. Do not change `BootOrder` or set `BootNext` to work around a boot problem: that is how PCR 1 bindings go stale, and the working firmware path is the internal disk's own EFI Hard Drive / fallback loader, not a named `Limine` NVRAM entry.
-
-The working Clevis policy is PCR `7` (Secure Boot state). PCR `1,7` is stricter and breaks across firmware-variable changes and hibernation resume. With the Thunderbolt dock and eGPU attached, PCR `7` can alternate between boots as option-ROM `db` authority events come and go, so keep one Clevis PCR `7` slot per observed state (plus the passphrase slot) instead of replacing a slot that only fails in the other state.
-
 `agent-tts` and Kokoro units are intentionally not part of this repo anymore.
 
-After changing Secure Boot, Limine, UKI, or UEFI boot order, boot once through the final intended path before regenerating Clevis TPM bindings. Once booted, check the slot and regenerate it if the binding was created on this same laptop TPM:
+### Clevis TPM auto-unlock (Secure Boot)
+
+`philosophia` boots systemd-boot with Omarchy's own Secure Boot setup (Setup > Security > Secure Boot, `omarchy-boot-secure`). Omarchy's Root CA is added to the firmware `db` next to the old sbctl keys and the Microsoft certificates. Limine is gone, so the old Limine post hooks (`bootstrap/limine/`) and the Limine kernel command-line drop-in were removed. The panel parameter now lives in `root/etc/cmdline.d/amdgpu-panel-refresh.conf`; `omarchy-boot-sync` skips `#` comment lines there.
+
+The root disk is `/dev/nvme0n1p2` (LUKS2). It is unlocked in the initramfs by the busybox `encrypt` hook from Omarchy's `00-omarchy-hooks.conf`, plus the Clevis hook. Clevis TPM2 is bound to PCR `7` (Secure Boot state). PCR `1,7` is stricter and breaks across firmware-variable changes and hibernation resume. Thunderbolt option ROMs (the eGPU, the OWC Thunderbolt Go Dock) change what PCR 7 measures, so there is one Clevis PCR 7 slot for each boot setup:
+
+| LUKS slot | Use |
+|---|---|
+| 0 | Passphrase. Always the fallback. |
+| 1 | TPM2 PCR 7, booting with the eGPU attached |
+| 2 | TPM2 PCR 7, Thunderbolt Go Dock attached (undocked boots measure the same) |
+| 3 | Spare TPM2 slot |
+
+Packages: `clevis`, `tpm2-tools`, `mkinitcpio-clevis-hook`.
+
+Tracked files:
+
+- `root/etc/mkinitcpio.conf.d/zz-clevis.conf` - puts `clevis` right before `encrypt` when HOOKS don't already have it. It only adds to the baseline that `00-omarchy-hooks.conf` sets. The old custom `omarchy_hooks.conf` that replaced the whole HOOKS line is gone: it listed `btrfs-overlayfs` from the removed Limine package, and it left out `omarchy-restore`.
+- `root/etc/mkinitcpio.conf.d/clevis_tpm2.conf` - adds `tpm2_startauthsession`, `tpm2_policypcr`, `tpm2_getcap` and `tpm2_pcrread` to BINARIES. Clevis 24+ needs them to unseal PCR-bound objects, and `mkinitcpio-clevis-hook` 1.0-6 doesn't bundle them.
+- `personal/.local/bin/tpm-reseal-here` - tries every Clevis TPM2 slot. If none unseals for the current boot setup, it regenerates the first TPM slot that isn't listed in `/var/lib/tpm-reseal/used-slots` (currently `1` and `2`), then records it there. `--slot N` picks the slot yourself.
+
+**Root access.** Root commands use Luke's fingerprint through the Omarchy floating terminal. See the skill `omarchy-sudo-fingerprint-prompt`. `tpm-reseal-here` re-runs itself with `sudo`.
+
+#### Fresh install
 
 ```bash
-sudo clevis luks list -d <LUKS_DEVICE>
-sudo clevis luks regen -q -d <LUKS_DEVICE> -s <CLEVIS_SLOT>
+sudo pacman -S --needed clevis tpm2-tools mkinitcpio-clevis-hook
+sudo install -Dm 0644 root/etc/mkinitcpio.conf.d/zz-clevis.conf /etc/mkinitcpio.conf.d/zz-clevis.conf
+sudo install -Dm 0644 root/etc/mkinitcpio.conf.d/clevis_tpm2.conf /etc/mkinitcpio.conf.d/clevis_tpm2.conf
+
+# Once per boot setup, booted in that setup (plain/dock, then eGPU):
+sudo clevis luks bind -d /dev/nvme0n1p2 tpm2 '{"pcr_bank":"sha256","pcr_ids":"7"}'
+
+sudo omarchy-boot-rebuild
 ```
 
-Use `/dev/nvme0n1p2` for the root LUKS partition on this Framework install (confirm with `lsblk -f`).
+Before binding, check that the passphrase works: `sudo cryptsetup open --test-passphrase --verbose /dev/nvme0n1p2`. Never remove the passphrase slot. A Clevis slot is an extra unlock path, never the only way in.
 
-If a Clevis slot came from another laptop, or was bound to PCR `1,7` on an old named firmware entry, do not expect `regen` to work after the boot path changed. Boot once with the normal LUKS passphrase, then replace the foreign or stale TPM binding:
+#### After a firmware update, a Secure Boot key change, or a new boot setup
+
+Any firmware `db` write changes PCR 7, and so does a new attached Thunderbolt device that loads an option ROM. If a boot asks for the passphrase:
+
+1. Unlock with the passphrase and log in.
+2. Run `tpm-reseal-here`. If a slot already unseals for this setup, it says so and does nothing. Otherwise it asks for the disk passphrase and reseals a spare slot for this setup. Use `tpm-reseal-here --slot N` to choose the slot.
+3. Cold boot in the same setup and check that it unlocks without the passphrase.
+
+Only rebind after booting through the final intended boot path.
+
+#### Verify
 
 ```bash
-sudo clevis luks list -d <LUKS_DEVICE>
-sudo clevis luks unbind -d <LUKS_DEVICE> -s <OLD_CLEVIS_SLOT> -f
-sudo clevis luks bind -d <LUKS_DEVICE> tpm2 '{"pcr_bank":"sha256","pcr_ids":"7"}'
-sudo clevis luks list -d <LUKS_DEVICE>
+sudo clevis luks list -d /dev/nvme0n1p2
+sudo omarchy-boot-secure status
+lsinitcpio /boot/omarchy-*/*/initramfs.img | grep -E 'hooks/(clevis|encrypt)$'
 ```
 
-Keep the normal passphrase slot. The Clevis slot should be an additional unlock path, not the only way back in.
+The initramfs listing should show both `clevis` and `encrypt`.
+
+#### Notes
+
+- Omarchy owns `/etc/initcpio/post/sbctl` (its sbctl guard). Never put an override there.
+- With Secure Boot on, the kernel runs with `lockdown=integrity`, which blocks unsigned or third-party-signed DKMS modules. `evdi-dkms` (DisplayLink) was removed for that reason.
+- The passphrase in slot 0 is always the fallback.
+- Don't change firmware keys, `BootOrder` or `BootNext` to work around an unlock problem.
 
 If you are moving an already-tuned machine under Stow management instead of setting up a fresh install, use `--adopt` once for the profiles that already exist on disk:
 
@@ -488,14 +526,13 @@ sudo stow --adopt -t / root
 
 What this covers:
 
-- keep the black-and-white Limine palette, default entry, and fallback loader in place across `limine-update`
 - stow the SDDM theme overlay and disable autologin after TPM disk unlock
 - install the SDDM PAM configuration that hooks GNOME keyring into login
 - disable WirePlumber's MPRIS pause-on-output-removal behavior on `philosophia`
 
 What is still a manual post-install step:
 
-- if TPM/Clevis auto-unlock stops working after reinstall or after boot-chain changes, regenerate or rebind the TPM slot after the first successful reboot
+- if TPM/Clevis auto-unlock stops working after reinstall or after boot-chain changes, run `tpm-reseal-here` after the first successful boot with the passphrase (see [Clevis TPM auto-unlock (Secure Boot)](#clevis-tpm-auto-unlock-secure-boot))
 
 Useful verification commands after reboot:
 
