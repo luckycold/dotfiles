@@ -518,8 +518,10 @@ update-agent-skills"
 # git refuses a checkout owned by another user ("dubious ownership").
 # Offer to add that one path to safe.directory. Never add safe.directory '*'.
 # DOTFILES_ASSUME_YES=1 (update-dotfiles --yes) adds it without asking.
-# On a TTY, ask and default to yes. With no TTY and without --yes, print the
-# exact command and return 0 so the caller can show the git error.
+# On a TTY, ask and default to yes. Stdout may be a pipe (secret discovery
+# captures it), so the prompt is decided from stdin and stderr. With no TTY
+# and without --yes, print the exact command and return 0 so the caller can
+# show the git error.
 # A declined or non-TTY answer is remembered for this shell so later steps do
 # not ask again. DOTFILES_SAFE_DIRECTORY_NO_PROMPT=1 skips the question (the
 # background secret job sets it; that job must not read the terminal).
@@ -549,7 +551,7 @@ ensure_git_safe_directory() {
         answer=y
     elif [ "${_DOTFILES_SAFE_DIRECTORY_ANSWERED-}" = "$canon" ]; then
         return 0
-    elif [ "${DOTFILES_SAFE_DIRECTORY_NO_PROMPT:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then
+    elif [ "${DOTFILES_SAFE_DIRECTORY_NO_PROMPT:-0}" != 1 ] && [ -t 0 ] && [ -t 2 ]; then
         printf '%s\n' "git refuses $canon: dubious ownership (the checkout owner is not $(id -un))." >&2
         printf '%s\n' "Adding this path to safe.directory lets git use the checkout. This does not add safe.directory '*'." >&2
         printf 'Add %s to git safe.directory now? (Y/n): ' "$canon" >&2

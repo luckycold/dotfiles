@@ -290,6 +290,13 @@ init-env-secrets() {
     shift
   done
 
+  # Ask about dubious ownership before discovery's stdout is captured, so the
+  # prompt still reaches the terminal.
+  local dotfiles_dir="${DOTFILES_DIR:-$HOME/dotfiles}"
+  if [ -d "$dotfiles_dir/.git" ]; then
+    _secret_use_safe_directory "$dotfiles_dir" || return 1
+  fi
+
   local discover_output discover_status
   discover_status=0
   discover_output="$(_secret_discover_active_mappings)" || discover_status=$?

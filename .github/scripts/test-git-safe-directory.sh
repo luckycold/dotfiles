@@ -304,8 +304,8 @@ EOF
 chmod +x "$tty_script"
 
 run_pty_feed() {
-  local feed="$1" out_file="$2"
-  python3 - "$tty_script" "$out_file" "$feed" <<'PY'
+  local feed="$1" out_file="$2" script="${3:-$tty_script}"
+  python3 - "$script" "$out_file" "$feed" <<'PY'
 import os, pty, select, subprocess, sys, time
 script, out_path, feed = sys.argv[1], sys.argv[2], sys.argv[3]
 master, slave = pty.openpty()
@@ -372,6 +372,36 @@ if [ "$tty_no_status" -eq 0 ] && [[ "$tty_no_text" == *"STATUS:0"* ]] && [ -z "$
   pass "TTY n leaves safe.directory unchanged"
 else
   fail "tty no status=$tty_no_status out=$tty_no_text entries=$(safe_entries)"
+fi
+
+# init-env-secrets captures discovery stdout. The ownership prompt must still appear.
+captured=$(new_repo "$work/captured")
+captured_canon=$(canon_of "$captured")
+captured_script="$work/captured.sh"
+cat >"$captured_script" <<EOF
+#!/bin/bash
+export HOME='$HOME'
+export GIT_CONFIG_GLOBAL='$GIT_CONFIG_GLOBAL'
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_TEST_ASSUME_DIFFERENT_OWNER=1
+export DOTFILES_DIR='$captured'
+export _SECRET_AUTO_REFRESH_STARTED=1
+export AGENT_SKILLS_AUTO_UPDATE=0
+source '$secrets'
+init-env-secrets --all
+printf 'STATUS:%s\\n' \$?
+EOF
+chmod +x "$captured_script"
+git config --global --unset-all safe.directory || true
+captured_out="$work/captured.out"
+captured_status=0
+run_pty_feed $'\n' "$captured_out" "$captured_script" || captured_status=$?
+captured_text=$(cat "$captured_out")
+captured_prompts=$(grep -c -F "Add $captured_canon to git safe.directory now? (Y/n)" <<<"$captured_text" || true)
+if [ "$captured_status" -eq 0 ] && [ "$captured_prompts" -eq 1 ] && [[ "$captured_text" == *"STATUS:0"* ]] && [[ "$captured_text" == *"No active secret templates found"* ]] && safe_entries | grep -Fxq -- "$captured_canon"; then
+  pass "init-env-secrets prompts for safe.directory before capturing discovery"
+else
+  fail "captured prompt status=$captured_status prompts=$captured_prompts out=$captured_text entries=$(safe_entries)"
 fi
 
 if [ "$failures" -ne 0 ]; then
