@@ -28,8 +28,10 @@ _notify_desktop() {
 }
 
 send_update_notification() {
+    local summary="${1:-Dotfiles Update Available}"
+    local body="${2:-Run 'update-dotfiles' to update your configuration}"
     if command -v send_dotfiles_notification &>/dev/null; then
-        send_dotfiles_notification
+        send_dotfiles_notification "$summary" "$body"
         return $?
     fi
 
@@ -38,18 +40,41 @@ send_update_notification() {
     if [ -f "$dotfiles_dir/common/.bashrc.d/dotfiles_notify.bash" ]; then
         source "$dotfiles_dir/common/.bashrc.d/dotfiles_notify.bash"
         if command -v send_dotfiles_notification &>/dev/null; then
-            send_dotfiles_notification
+            send_dotfiles_notification "$summary" "$body"
             return $?
         fi
     fi
 
     if command -v osascript &>/dev/null; then
-        osascript -e 'display notification "Run update-dotfiles to update" with title "Dotfiles Update Available"' 2>/dev/null || return 1
-    elif _notify_desktop "Dotfiles Update Available" "Run 'update-dotfiles' to update"; then
+        osascript -e "display notification \"$body\" with title \"$summary\"" 2>/dev/null || return 1
+    elif _notify_desktop "$summary" "$body"; then
         return 0
     else
         return 1
     fi
+}
+
+send_dirty_update_notification() {
+    local change_count="${1:-some}"
+    local files_preview="${2:-}"
+    if command -v send_dotfiles_dirty_notification &>/dev/null; then
+        send_dotfiles_dirty_notification "$change_count" "$files_preview"
+        return $?
+    fi
+
+    local dotfiles_dir
+    dotfiles_dir="$(_dotfiles_dir)"
+    if [ -f "$dotfiles_dir/common/.bashrc.d/dotfiles_notify.bash" ]; then
+        source "$dotfiles_dir/common/.bashrc.d/dotfiles_notify.bash"
+        if command -v send_dotfiles_dirty_notification &>/dev/null; then
+            send_dotfiles_dirty_notification "$change_count" "$files_preview"
+            return $?
+        fi
+    fi
+
+    send_update_notification \
+        "Dotfiles Update Available (Uncommitted Changes)" \
+        "$change_count uncommitted change(s) in dotfiles. Run 'update-dotfiles' to fast-forward & reapply, triage with an agent, or skip."
 }
 
 # --- Portable agent skills (skills.sh) ---
@@ -632,10 +657,438 @@ background_dotfiles_check() {
     disown
 }
 
-# Fetch with a 10 s limit (skipped while update-dotfiles holds the fetch lock)
-# and notify when the checkout is behind its upstream.
+_dotfiles_state_dir() {
+    printf '%s\n' "${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles"
+}
+
+_dotfiles_has_uncommitted_changes() {
+    [ -n "$(git status --porcelain 2>/dev/null)" ]
+}
+
+_dotfiles_uncommitted_summary() {
+    local status_lines count preview
+    status_lines="$(git status --porcelain 2>/dev/null)"
+    count="$(printf '%s\n' "$status_lines" | sed '/^$/d' | wc -l | tr -d ' ')"
+    preview="$(printf '%s\n' "$status_lines" | head -n 3 | awk '{print $NF}' | paste -sd ', ' -)"
+    if [ "$count" -gt 3 ]; then
+        preview="$preview, ..."
+    fi
+    printf '%s\t%s\n' "$count" "$preview"
+}
+
+_dotfiles_detect_agents() {
+    local candidate
+    for candidate in agy claude codex cursor-agent opencode copilot pi; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            printf '%s\n' "$candidate"
+        fi
+    done
+}
+
+# On Omarchy, return the configured default agent without prompting.
+_dotfiles_omarchy_default_agent() {
+    [ "${DOTFILES_DISABLE_OMARCHY_AGENT:-0}" = "1" ] && return 1
+    command -v omarchy-default-agent >/dev/null 2>&1 || return 1
+
+    local agent
+    agent="$(omarchy-default-agent 2>/dev/null)" || return 1
+    [ -n "$agent" ] || return 1
+    [ "$agent" = "local" ] && agent="pi"
+
+    if [ -n "${DOTFILES_AGENT_RUNNER-}" ] || command -v "$agent" >/dev/null 2>&1; then
+        printf '%s\n' "$agent"
+        return 0
+    fi
+    return 1
+}
+
+# Select a coding agent: explicit override -> Omarchy default -> interactive picker (or first installed).
+_dotfiles_select_agent() {
+    local purpose="${1:-resolve dotfiles conflicts}"
+    local default_agent agent choice
+    local -a agents=()
+    local i=0
+
+    if [ -n "${DOTFILES_AGENT-}" ]; then
+        printf '%s\n' "$DOTFILES_AGENT"
+        return 0
+    fi
+
+    if default_agent="$(_dotfiles_omarchy_default_agent)"; then
+        printf '%s\n' "$default_agent"
+        return 0
+    fi
+
+    while IFS= read -r agent; do
+        [ -n "$agent" ] && agents+=("$agent")
+    done < <(_dotfiles_detect_agents)
+
+    if [ "${#agents[@]}" -eq 0 ]; then
+        echo "Warning: no recognized coding agent found on PATH (agy, claude, codex, cursor-agent, opencode, copilot, pi)." >&2
+        return 1
+    fi
+
+    if [ "${#agents[@]}" -eq 1 ]; then
+        printf '%s\n' "${agents[0]}"
+        return 0
+    fi
+
+    if [ -t 0 ] && [ -t 2 ]; then
+        echo "Select an agent to $purpose:" >&2
+        for agent in "${agents[@]}"; do
+            i=$((i + 1))
+            if [ "$i" -eq 1 ]; then
+                echo "  $i) $agent [default]" >&2
+            else
+                echo "  $i) $agent" >&2
+            fi
+        done
+        printf 'Enter choice [1-%d] (Enter for 1): ' "${#agents[@]}" >&2
+        read -r choice
+        if [ -z "$choice" ]; then
+            printf '%s\n' "${agents[0]}"
+            return 0
+        fi
+        if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#agents[@]} )); then
+            printf '%s\n' "${agents[$((choice - 1))]}"
+            return 0
+        fi
+        echo "Invalid choice; using ${agents[0]}." >&2
+        printf '%s\n' "${agents[0]}"
+        return 0
+    fi
+
+    if _can_send_desktop_notification; then
+        local -a notify_args=(-u normal -i dialog-question -t 60000 -w)
+        local action
+        for agent in "${agents[@]}"; do
+            notify_args+=(-A "${agent}=${agent}")
+        done
+        action="$(notify-send "${notify_args[@]}" "Choose Dotfiles Agent" "Pick an agent to $purpose" 2>/dev/null || true)"
+        for agent in "${agents[@]}"; do
+            if [ "$action" = "$agent" ]; then
+                printf '%s\n' "$agent"
+                return 0
+            fi
+        done
+        [ -z "$action" ] && return 1
+    fi
+
+    printf '%s\n' "${agents[0]}"
+    return 0
+}
+
+_dotfiles_conflict_prompt() {
+    local dotfiles_dir="$1"
+    local stash_oid="${2:-}"
+    local reason="${3:-update hit merge conflicts}"
+    local stash_note=""
+    if [ -n "$stash_oid" ]; then
+        stash_note=" A safety backup stash ($stash_oid) is preserved in git stash list; drop it ONLY after all conflict markers are resolved and checks pass."
+    fi
+    printf '%s\n' "Resolve git conflicts in $dotfiles_dir ($reason).$stash_note Inspect git status and conflicted files, preserve both upstream improvements and local changes cleanly, never run git reset --hard or force-push, keep resolved local edits on top of the updated branch without creating unwanted commits, verify syntax (bash -n) and any relevant .github/scripts/ checks, and dry-run stow (--no-folding -n -t ~ common) to confirm everything stays clean."
+}
+
+_dotfiles_triage_prompt() {
+    local dotfiles_dir="$1"
+    printf '%s\n' "Scan and triage the uncommitted changes in $dotfiles_dir before updating from upstream. Run git status, git diff, and git log --oneline HEAD..@{u}. Summarize in plain English what each uncommitted change functionally does, note any files that overlap with incoming upstream commits, and ask me which changes to commit/push, carry forward on top of upstream, or discard before finishing the update."
+}
+
+_dotfiles_exec_agent_headless() {
+    local agent="$1"
+    local prompt="$2"
+    case "$agent" in
+        agy)
+            agy --dangerously-skip-permissions --print "$prompt"
+            ;;
+        claude)
+            claude --print --permission-mode auto -- "$prompt"
+            ;;
+        codex)
+            codex exec --approve-for-me -- "$prompt"
+            ;;
+        cursor-agent)
+            cursor-agent --print --yolo --trust agent -- "$prompt"
+            ;;
+        opencode)
+            opencode run "$prompt"
+            ;;
+        copilot)
+            copilot --allow-all --prompt "$prompt"
+            ;;
+        pi)
+            pi -p -- "$prompt"
+            ;;
+        *)
+            echo "Unsupported agent for background execution: $agent" >&2
+            return 1
+            ;;
+    esac
+}
+
+_dotfiles_exec_agent_interactive() {
+    local agent="$1"
+    local prompt="$2"
+    case "$agent" in
+        agy)
+            agy --dangerously-skip-permissions --prompt-interactive "$prompt"
+            ;;
+        claude)
+            claude --permission-mode auto -- "$prompt"
+            ;;
+        codex)
+            codex --approve-for-me -- "$prompt"
+            ;;
+        cursor-agent)
+            cursor-agent --yolo --trust agent -- "$prompt"
+            ;;
+        opencode)
+            opencode --auto --prompt "$prompt"
+            ;;
+        copilot)
+            copilot --allow-all --interactive "$prompt"
+            ;;
+        pi)
+            pi -- "$prompt"
+            ;;
+        *)
+            echo "Unsupported agent for interactive execution: $agent" >&2
+            return 1
+            ;;
+    esac
+}
+
+_dotfiles_run_agent_background() {
+    local agent="$1"
+    local mode="$2"
+    local prompt="$3"
+    local dotfiles_dir state_dir log_file
+    dotfiles_dir="$(_dotfiles_dir)"
+    state_dir="$(_dotfiles_state_dir)"
+    mkdir -p "$state_dir" || return 1
+    log_file="$state_dir/agent-${mode}-$(date +%Y%m%d-%H%M%S).log"
+
+    echo "Starting '$agent' in the background ($mode). Log: $log_file"
+
+    if [ "${DOTFILES_AGENT_FOREGROUND:-0}" = "1" ]; then
+        local rc=0
+        if [ -n "${DOTFILES_AGENT_RUNNER-}" ]; then
+            (cd "$dotfiles_dir" && "$DOTFILES_AGENT_RUNNER" "$agent" "$mode" "$prompt") >"$log_file" 2>&1 || rc=$?
+        else
+            (cd "$dotfiles_dir" && _dotfiles_exec_agent_headless "$agent" "$prompt") >"$log_file" 2>&1 || rc=$?
+        fi
+        return "$rc"
+    fi
+
+    (
+        cd "$dotfiles_dir" || exit 1
+        local rc=0
+        if [ -n "${DOTFILES_AGENT_RUNNER-}" ]; then
+            "$DOTFILES_AGENT_RUNNER" "$agent" "$mode" "$prompt" >"$log_file" 2>&1 || rc=$?
+        else
+            _dotfiles_exec_agent_headless "$agent" "$prompt" >"$log_file" 2>&1 || rc=$?
+        fi
+        if [ "$rc" -eq 0 ]; then
+            _notify_desktop -u normal -i dialog-information \
+                "Dotfiles Agent Finished" \
+                "$agent resolved dotfiles ($mode). Log: $log_file" || true
+        else
+            _notify_desktop -u critical -i dialog-error \
+                "Dotfiles Agent Failed" \
+                "$agent exited $rc ($mode). See: $log_file" || true
+        fi
+    ) </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    return 0
+}
+
+_dotfiles_dispatch_conflict_agent() {
+    local stash_oid="${1:-}"
+    local reason="${2:-update hit merge conflicts}"
+    local dotfiles_dir agent prompt
+    dotfiles_dir="$(_dotfiles_dir)"
+
+    agent="$(_dotfiles_select_agent "resolve dotfiles conflicts in the background")" || {
+        echo "Conflicts remain in $dotfiles_dir; resolve them manually or run an agent there." >&2
+        return 1
+    }
+    prompt="$(_dotfiles_conflict_prompt "$dotfiles_dir" "$stash_oid" "$reason")"
+    _dotfiles_run_agent_background "$agent" "conflict" "$prompt"
+}
+
+_dotfiles_dispatch_triage_agent() {
+    local dotfiles_dir agent prompt
+    dotfiles_dir="$(_dotfiles_dir)"
+    prompt="$(_dotfiles_triage_prompt "$dotfiles_dir")"
+
+    agent="$(_dotfiles_select_agent "scan and triage uncommitted dotfiles changes")" || return 1
+
+    if [ -n "${DOTFILES_AGENT_RUNNER-}" ]; then
+        (cd "$dotfiles_dir" && "$DOTFILES_AGENT_RUNNER" "$agent" "triage" "$prompt")
+        return $?
+    fi
+
+    if [ "${DOTFILES_DISABLE_OMARCHY_AGENT:-0}" != "1" ] && command -v omarchy-agent-prompt >/dev/null 2>&1; then
+        if [ -t 0 ] && [ -t 1 ]; then
+            (cd "$dotfiles_dir" && omarchy-agent-prompt --inline "$prompt")
+            return $?
+        fi
+        (cd "$dotfiles_dir" && omarchy-agent-prompt "$prompt") </dev/null >/dev/null 2>&1 &
+        disown 2>/dev/null || true
+        return 0
+    fi
+
+    if [ -t 0 ] && [ -t 1 ]; then
+        (cd "$dotfiles_dir" && _dotfiles_exec_agent_interactive "$agent" "$prompt")
+        return $?
+    fi
+
+    _dotfiles_run_agent_background "$agent" "triage" "$prompt"
+}
+
+_dotfiles_drop_stash_by_oid() {
+    local target_oid="$1"
+    local entry ref oid
+    [ -n "$target_oid" ] || return 0
+    while IFS= read -r entry; do
+        ref="${entry%% *}"
+        oid="${entry#* }"
+        if [ "$oid" = "$target_oid" ]; then
+            git stash drop "$ref" >/dev/null 2>&1 || true
+            return 0
+        fi
+    done < <(git stash list --format='%gd %H' 2>/dev/null)
+    return 0
+}
+
+# Stash uncommitted changes if present, fast-forward (or rebase) onto upstream,
+# and reapply local changes on top.
+# Returns: 0 = updated cleanly, 1 = failed, 2 = conflict handed off to background agent.
+_dotfiles_fast_forward_with_local_changes() {
+    local allow_bg_agent="${1:-1}"
+    local had_dirty=0 stash_before="" stash_oid="" stash_msg=""
+    local conflicts
+
+    if _dotfiles_has_uncommitted_changes; then
+        had_dirty=1
+        echo "Warning: uncommitted changes in $(_dotfiles_dir) will be stashed, fast-forwarded onto upstream, and reapplied on top:"
+        git status --short
+        stash_before="$(git rev-parse --verify -q refs/stash 2>/dev/null || true)"
+        stash_msg="update-dotfiles-autostash-$(date +%Y%m%d-%H%M%S)"
+        if ! git stash push --include-untracked -m "$stash_msg" >/dev/null; then
+            echo "Error: could not stash uncommitted changes; aborting update." >&2
+            return 1
+        fi
+        stash_oid="$(git rev-parse --verify -q refs/stash 2>/dev/null || true)"
+        if [ "$stash_oid" = "$stash_before" ]; then
+            stash_oid=""
+        fi
+    fi
+
+    echo "Fast-forwarding dotfiles onto upstream..."
+    if ! _dotfiles_git_locked 60 pull --ff-only; then
+        echo "Fast-forward was not possible (local commits diverged); attempting rebase onto upstream..."
+        if ! _dotfiles_git_locked 60 rebase '@{u}'; then
+            echo "Warning: rebasing local commits onto upstream hit conflicts." >&2
+            if [ "$allow_bg_agent" -eq 1 ]; then
+                _dotfiles_dispatch_conflict_agent "$stash_oid" "git rebase onto @{u} hit conflicts" || return 1
+                return 2
+            fi
+            return 1
+        fi
+    fi
+
+    if [ "$had_dirty" -eq 1 ] && [ -n "$stash_oid" ]; then
+        echo "Reapplying uncommitted changes on top of upstream..."
+        if git stash apply "$stash_oid" >/dev/null 2>&1; then
+            _dotfiles_drop_stash_by_oid "$stash_oid"
+            echo "Warning: your uncommitted local changes were reapplied cleanly on top of the update."
+            return 0
+        fi
+
+        conflicts="$(git diff --name-only --diff-filter=U 2>/dev/null || true)"
+        echo "Warning: reapplying uncommitted changes hit merge conflicts (backup stash preserved: $stash_oid)." >&2
+        if [ -n "$conflicts" ]; then
+            echo "Conflicting files:" >&2
+            printf '  %s\n' "$conflicts" >&2
+        fi
+        if [ "$allow_bg_agent" -eq 1 ]; then
+            _dotfiles_dispatch_conflict_agent "$stash_oid" "reapplying stashed local changes onto upstream hit merge conflicts" || return 1
+            return 2
+        fi
+        return 1
+    fi
+
+    return 0
+}
+
+# Prompt the user when upstream updates exist alongside uncommitted changes.
+# Default on Enter is option a (ff).
+_dotfiles_prompt_dirty_action() {
+    local choice=""
+    echo "Warning: $(_dotfiles_dir) has uncommitted changes:" >&2
+    git status --short >&2
+    echo "" >&2
+    echo "How would you like to proceed?" >&2
+    echo "  a) Fast-forward on top and pop changes back on top [default]" >&2
+    echo "  b) Scan & triage uncommitted changes with a recognized agent" >&2
+    echo "  c) Skip update this time" >&2
+    printf 'Enter choice [A/b/c]: ' >&2
+    read -r choice
+
+    case "$choice" in
+        ""|a|A|1)
+            printf 'ff\n'
+            ;;
+        b|B|2)
+            printf 'triage\n'
+            ;;
+        c|C|3)
+            printf 'skip\n'
+            ;;
+        *)
+            echo "Unrecognized choice '$choice'; skipping update this time." >&2
+            printf 'skip\n'
+            ;;
+    esac
+}
+
+# Invoked from the desktop dirty-update notification when the user clicks "Fast-forward & reapply".
+_dotfiles_background_ff_dirty() {
+    local dotfiles_dir rc=0
+    dotfiles_dir="$(_dotfiles_dir)"
+    [ -d "$dotfiles_dir/.git" ] || return 1
+    cd "$dotfiles_dir" || return 1
+
+    _dotfiles_fast_forward_with_local_changes 1 || rc=$?
+    case "$rc" in
+        0)
+            _dotfiles_post_update_from_disk >/dev/null 2>&1 || true
+            _notify_desktop -u normal -i dialog-information \
+                "Dotfiles Updated" \
+                "Fast-forwarded and reapplied your uncommitted changes on top." || true
+            return 0
+            ;;
+        2)
+            _notify_desktop -u normal -i dialog-warning \
+                "Dotfiles Conflict — Agent Running" \
+                "Conflict detected while reapplying local changes; an agent is resolving it in the background." || true
+            return 0
+            ;;
+        *)
+            _notify_desktop -u critical -i dialog-error \
+                "Dotfiles Update Failed" \
+                "Could not fast-forward dotfiles. Run 'update-dotfiles' for details." || true
+            return 1
+            ;;
+    esac
+}
+
+# Fetch with a 10 s limit (skipped while update-dotfiles holds the fetch lock).
+# Clean checkouts behind upstream fast-forward automatically; dirty checkouts warn
+# and offer fast-forward + reapply (default), LLM triage, or skip.
 _dotfiles_background_fetch_and_notify() {
-    local local_head remote_head
+    local local_head remote_head rc=0 summary_line change_count files_preview
     local -a lock_cmd=()
     if command -v flock &>/dev/null; then
         lock_cmd=(flock -n "$(_dotfiles_dir)/.git/dotfiles-fetch.flock")
@@ -653,8 +1106,30 @@ _dotfiles_background_fetch_and_notify() {
     remote_head=$(git rev-parse '@{u}' 2>/dev/null)
     if [ -n "$remote_head" ] && [ "$local_head" != "$remote_head" ]; then
         if ! git merge-base --is-ancestor "$remote_head" "$local_head" 2>/dev/null; then
-            # Send action-based notification with terminal update support
-            send_update_notification
+            if _dotfiles_has_uncommitted_changes; then
+                summary_line="$(_dotfiles_uncommitted_summary)"
+                change_count="${summary_line%%$'\t'*}"
+                files_preview="${summary_line#*$'\t'}"
+                send_dirty_update_notification "$change_count" "$files_preview"
+            else
+                _dotfiles_fast_forward_with_local_changes 1 >/dev/null 2>&1 || rc=$?
+                case "$rc" in
+                    0)
+                        _dotfiles_post_update_from_disk >/dev/null 2>&1 || true
+                        _notify_desktop -u normal -i dialog-information \
+                            "Dotfiles Updated" \
+                            "Automatically fast-forwarded to latest upstream." || true
+                        ;;
+                    2)
+                        _notify_desktop -u normal -i dialog-warning \
+                            "Dotfiles Conflict — Agent Running" \
+                            "Diverged commits hit a conflict; an agent is resolving it in the background." || true
+                        ;;
+                    *)
+                        send_update_notification
+                        ;;
+                esac
+            fi
         fi
     fi
 }
@@ -826,8 +1301,17 @@ update-dotfiles() {
     local_head="$(git rev-parse HEAD)"
     remote_head="$(git rev-parse '@{u}' 2>/dev/null)"
 
-    if [ "$local_head" = "$remote_head" ]; then
-        echo "Already up to date!"
+    if [ "$local_head" = "$remote_head" ] ||
+        { [ -n "$remote_head" ] && git merge-base --is-ancestor "$remote_head" "$local_head" 2>/dev/null; }; then
+        if [ "$local_head" = "$remote_head" ]; then
+            echo "Already up to date!"
+        else
+            echo "Already up to date with upstream (local branch has unpushed commits)."
+        fi
+        if _dotfiles_has_uncommitted_changes; then
+            echo "Note: $dotfiles_dir has uncommitted local changes:"
+            git status --short
+        fi
         if [ "$noninteractive" -eq 1 ]; then
             cd "$original_dir" || return 1
             _dotfiles_post_update_from_disk
@@ -838,9 +1322,10 @@ update-dotfiles() {
     fi
 
     if [ "$noninteractive" -eq 1 ]; then
-        echo "Pulling updates (fast-forward only)..."
-        if ! _dotfiles_git_locked 60 pull --ff-only; then
-            echo "Fast-forward failed. Report the divergence; do not reset or force-push." >&2
+        local ff_rc=0
+        _dotfiles_fast_forward_with_local_changes 0 || ff_rc=$?
+        if [ "$ff_rc" -ne 0 ]; then
+            echo "Fast-forward failed. Report the divergence or conflict; do not reset or force-push." >&2
             cd "$original_dir" || true
             return 1
         fi
@@ -850,12 +1335,36 @@ update-dotfiles() {
         return 0
     fi
 
-    echo "Pulling updates..."
-    if ! _dotfiles_git_locked 60 pull; then
-        echo "Failed to pull updates"
-        cd "$original_dir" || true
-        return 1
+    local dirty_action="ff" ff_rc=0
+    if _dotfiles_has_uncommitted_changes; then
+        dirty_action="$(_dotfiles_prompt_dirty_action)"
     fi
+
+    case "$dirty_action" in
+        skip)
+            echo "Skipping dotfiles update this time."
+            cd "$original_dir" || return 1
+            return 0
+            ;;
+        triage)
+            _dotfiles_dispatch_triage_agent
+            local triage_rc=$?
+            cd "$original_dir" || return 1
+            return "$triage_rc"
+            ;;
+        ff)
+            _dotfiles_fast_forward_with_local_changes 1 || ff_rc=$?
+            if [ "$ff_rc" -eq 2 ]; then
+                echo "Conflict resolution was handed off to the background agent; skipping profile restow until it finishes."
+                cd "$original_dir" || return 1
+                return 0
+            elif [ "$ff_rc" -ne 0 ]; then
+                echo "Failed to update dotfiles." >&2
+                cd "$original_dir" || true
+                return 1
+            fi
+            ;;
+    esac
 
     local target_profile
     target_profile="$(_dotfiles_prompt_profile "Which profile would you like?" --default-none)"

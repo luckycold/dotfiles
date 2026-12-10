@@ -1,0 +1,15 @@
+name: Test dotfiles update flow
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  test-dotfiles-update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run dotfiles update tests
+        run: bash .github/scripts/test-dotfiles-update.sh
