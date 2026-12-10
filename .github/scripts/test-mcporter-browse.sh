@@ -199,10 +199,31 @@ if [ "$added" = "added $work/path-bin/browse" ] && assert_browse "$work/path-bin
 else
   fail "PATH browse was not selected: $added"
 fi
-if [ "$(stat -c %Y "$registry")" = "$stamped" ]; then
+template_ref="$work/stale-template.json"
+printf '{}\n' >"$template_ref"
+touch -d '2024-06-01 00:00:00' "$template_ref"
+if [ "$(stat -c %Y "$registry")" = "$stamped" ] && [ "$template_ref" -nt "$registry" ]; then
   pass "browse sync keeps the registry timestamp used for secret freshness"
 else
   fail "browse sync refreshed the registry timestamp"
+fi
+
+# Codex: the temporary registry is created mode 0600, including under umask 000.
+install_browse "$HOME/.local/bin/browse"
+(
+  umask 000
+  HOME="$HOME" PATH="$work/path-bin:$tools_bin" sync_browse >/dev/null
+)
+mode=$(stat -c %a "$registry")
+if [ "$mode" = "600" ] && [ "$template_ref" -nt "$registry" ] && assert_browse "$HOME/.local/bin/browse"; then
+  pass "browse sync keeps mode 600 and the stale timestamp under umask 000"
+else
+  fail "browse sync under umask 000 left mode $mode"
+fi
+if compgen -G "$(dirname "$registry")/.mcporter-browse-*" >/dev/null; then
+  fail "browse sync left a temporary registry"
+else
+  pass "browse sync leaves no temporary registry"
 fi
 
 # A non-executable file in ~/.local/bin does not count as installed.

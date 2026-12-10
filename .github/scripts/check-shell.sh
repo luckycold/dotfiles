@@ -94,3 +94,7 @@ echo "Shell lint check passed (${#shell_files[@]} files)."
 if ! bash "$repo_root/.github/scripts/test-mcporter-browse.sh" "$repo_root"; then
   exit 1
 fi
+
+if ! bash "$repo_root/.github/scripts/test-mcporter-runtime.sh" "$repo_root"; then
+  exit 1
+fi

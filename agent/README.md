@@ -24,8 +24,11 @@ Common's desktop configs are linked but dormant on a headless machine.
 
 MCP servers come from the MCPorter registry: render only an authorized
 selector for `~/.mcporter/mcporter.json`, then use the `mcporter` CLI or the
-`mcporter-mcp` bridge. Dotfiles ship no Codex config; a host's
-`~/.codex/config.toml` is local and never touched by stow or `update-dotfiles`.
+`mcporter-mcp` bridge. That rendered file and `~/.mcporter/daemon` are home
+directory state. Stow ignores both, and `update-dotfiles` replaces a daemon
+symlink into this checkout with an empty mode-0700 directory. Dotfiles ship
+no Codex config; a host's `~/.codex/config.toml` is local and never touched
+by stow or `update-dotfiles`.
 
 ## Updates
 

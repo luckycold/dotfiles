@@ -402,10 +402,59 @@ print(action)
 PY
 }
 
+# Render the registry at ~/.mcporter/mcporter.json. A folded ~/.mcporter symlink
+# would make that path land inside the stow package; migrate first, then refuse
+# to write if the destination is still inside the checkout.
+_secret_prepare_mcporter_registry_output() {
+  local output="$1"
+  local parent real root dotfiles_dir
+
+  [ "$output" = "$HOME/.mcporter/mcporter.json" ] || return 0
+
+  if declare -F _dotfiles_migrate_mcporter_runtime >/dev/null; then
+    _dotfiles_migrate_mcporter_runtime || return 1
+  fi
+
+  if [ -L "$output" ]; then
+    dotfiles_dir="${DOTFILES_DIR:-$HOME/dotfiles}"
+    if command -v realpath >/dev/null 2>&1; then
+      real="$(realpath -m -- "$output")"
+      root="$(realpath -m -- "$dotfiles_dir")"
+    else
+      real="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$output")"
+      root="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$dotfiles_dir")"
+    fi
+    case "$real/" in
+      "$root/"*) rm -- "$output" ;;
+    esac
+  fi
+
+  mkdir -p -- "$(dirname -- "$output")"
+  parent="$(dirname -- "$output")"
+  dotfiles_dir="${DOTFILES_DIR:-$HOME/dotfiles}"
+  if command -v realpath >/dev/null 2>&1; then
+    real="$(realpath -m -- "$parent")"
+    root="$(realpath -m -- "$dotfiles_dir")"
+  else
+    real="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$parent")"
+    root="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$dotfiles_dir")"
+  fi
+  case "$real/" in
+    "$root/"*)
+      printf 'Refusing to render the mcporter registry inside the dotfiles checkout: %s\n' "$output" >&2
+      return 1
+      ;;
+  esac
+}
+
 _mcporter_apply_browse_server() {
   local rendered="$HOME/.mcporter/mcporter.json"
   local fragment=""
   local status_line=""
+
+  if ! _secret_prepare_mcporter_registry_output "$rendered"; then
+    return 1
+  fi
 
   if [ ! -f "$rendered" ]; then
     return 0
@@ -573,6 +622,12 @@ init-env-secrets() {
 
     if [ ! -f "$template" ]; then
       echo "Template not found: $template" >&2
+      ((failed+=1))
+      continue
+    fi
+
+    if ! _secret_prepare_mcporter_registry_output "$output"; then
+      echo "Failed: $id" >&2
       ((failed+=1))
       continue
     fi
