@@ -279,8 +279,9 @@ Currently templated secrets include the Zed AI config, the mem0 `environment.d` 
 
 `common/.bashrc.d/` is split into focused modules. The main user-facing commands:
 
-- `update-dotfiles` - pull the repo, restow the profile, refresh allowed secrets, and reload units; a background check also notifies when the repo is behind. `update-dotfiles --yes` also runs `update-agent-skills`. Scoped agents skip bulk secret rendering.
+- `update-dotfiles` - pull the repo, restow the profile, refresh allowed secrets, and reload units; a background check also notifies when the repo is behind. `update-dotfiles --yes` also runs `update-agent-skills`. Scoped agents skip bulk secret rendering. An interactive update offers secret refresh once, during the profile switch.
 - `stow-profile` - select `personal`, `steamos`, `agent`, or the manual `mac` package; restow and reload Hyprland/systemd. Secret refresh is offered only when bulk rendering is allowed, never for the scoped `agent` profile.
+- If git refuses the checkout for dubious ownership, `update-dotfiles`, `stow-profile`, and `init-env-secrets` explain it and can add that canonical path to `safe.directory` (the prompt defaults to yes; `--yes` adds it; a non-TTY run without `--yes` prints the exact command). They never add `safe.directory '*'`. A git failure is printed on its own and is not reported as "No active secret templates".
 - `proton-pass-login` - convenience auth helper.
 
 These commands default to a clone at `~/dotfiles`. Set `DOTFILES_DIR` to use a

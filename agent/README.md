@@ -53,5 +53,5 @@ Agents connect over non-interactive SSH, so they should run
 Sourcing the file in a non-interactive shell no longer starts the background
 `git fetch`, and both fetches share a lock, so the old "cannot lock ref" race
 and the `_DOTFILES_CHECKED=1` workaround are gone. If git reports "dubious
-ownership", `update-dotfiles` says so and suggests a `chown` instead of
-failing silently.
+ownership", `update-dotfiles` explains it and, with `--yes`, adds that checkout
+to `safe.directory`. It never adds `safe.directory '*'`.

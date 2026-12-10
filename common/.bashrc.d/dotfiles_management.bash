@@ -515,18 +515,78 @@ $(declare -f _dotfiles_dir "${skill_funcs[@]}")
 update-agent-skills"
 }
 
-# git refuses a checkout owned by another user ("dubious ownership"), and
-# the background check would then fail silently. Explain the fix instead.
-_dotfiles_git_check_owner() {
-    local dir="$1" err
-    err=$(git -C "$dir" rev-parse --git-dir 2>&1 >/dev/null) && return 0
+# git refuses a checkout owned by another user ("dubious ownership").
+# Offer to add that one path to safe.directory. Never add safe.directory '*'.
+# DOTFILES_ASSUME_YES=1 (update-dotfiles --yes) adds it without asking.
+# On a TTY, ask and default to yes. With no TTY and without --yes, print the
+# exact command and return 0 so the caller can show the git error.
+# A declined or non-TTY answer is remembered for this shell so later steps do
+# not ask again. DOTFILES_SAFE_DIRECTORY_NO_PROMPT=1 skips the question (the
+# background secret job sets it; that job must not read the terminal).
+ensure_git_safe_directory() {
+    local repo="${1-}" err canon answer listed already=0
+
+    [ -n "$repo" ] && [ -d "$repo" ] || return 0
+
+    if err=$(git -C "$repo" rev-parse --git-dir 2>&1 >/dev/null); then
+        return 0
+    fi
+
     case "$err" in
-        *"dubious ownership"*)
-            echo "Error: git refuses $dir: it is owned by $(stat -c %U "$dir" 2>/dev/null || stat -f %Su "$dir" 2>/dev/null || echo another user), not $(id -un)." >&2
-            echo "  Fix: chown -R $(id -un): $dir (or re-clone it as $(id -un)). Do not add safe.directory '*'." >&2
+        *"dubious ownership"*) ;;
+        *)
+            printf '%s\n' "$err" >&2
+            return 1
             ;;
-        *) printf '%s\n' "$err" >&2 ;;
     esac
+
+    if ! canon=$(cd -- "$repo" && pwd -P); then
+        printf '%s\n' "$err" >&2
+        return 1
+    fi
+
+    if [ "${DOTFILES_ASSUME_YES:-0}" = 1 ]; then
+        answer=y
+    elif [ "${_DOTFILES_SAFE_DIRECTORY_ANSWERED-}" = "$canon" ]; then
+        return 0
+    elif [ "${DOTFILES_SAFE_DIRECTORY_NO_PROMPT:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then
+        printf '%s\n' "git refuses $canon: dubious ownership (the checkout owner is not $(id -un))." >&2
+        printf '%s\n' "Adding this path to safe.directory lets git use the checkout. This does not add safe.directory '*'." >&2
+        printf 'Add %s to git safe.directory now? (Y/n): ' "$canon" >&2
+        if ! read -r answer; then
+            answer=n
+        fi
+    else
+        printf '%s\n' "git refuses $canon: dubious ownership (the checkout owner is not $(id -un))." >&2
+        printf '%s\n' "Adding this path to safe.directory lets git use the checkout. This does not add safe.directory '*'." >&2
+        printf 'git config --global --add safe.directory %q\n' "$canon" >&2
+        _DOTFILES_SAFE_DIRECTORY_ANSWERED=$canon
+        return 0
+    fi
+
+    case "$answer" in
+        ""|y|Y|yes|YES) ;;
+        *)
+            _DOTFILES_SAFE_DIRECTORY_ANSWERED=$canon
+            return 0
+            ;;
+    esac
+
+    while IFS= read -r listed; do
+        if [ "$listed" = "$canon" ]; then
+            already=1
+            break
+        fi
+    done < <(git config --global --get-all safe.directory 2>/dev/null || true)
+
+    if [ "$already" -eq 0 ]; then
+        git config --global --add safe.directory "$canon" || return 1
+    fi
+
+    if err=$(git -C "$repo" rev-parse --git-dir 2>&1 >/dev/null); then
+        return 0
+    fi
+    printf '%s\n' "$err" >&2
     return 1
 }
 
@@ -712,6 +772,7 @@ _dotfiles_post_update_from_disk() {
     # shellcheck disable=SC2016 # inner bash expands $1
     env -u BASH_ENV DOTFILES_DIR="$(_dotfiles_dir)" \
         DOTFILES_SCOPED_AGENT="${DOTFILES_SCOPED_AGENT:-0}" \
+        DOTFILES_ASSUME_YES=1 \
         bash --noprofile --norc -c "$(declare -p AGENT_SKILLS_CLI_VERSION AGENT_SKILLS_SOURCE AGENT_SKILLS_AUTO_UPDATE 2>/dev/null)
 "'source "$1" && _dotfiles_post_update_noninteractive' \
         bash "$(_dotfiles_dir)/common/.bashrc.d/dotfiles_management.bash"
@@ -745,7 +806,11 @@ update-dotfiles() {
     done
 
     [ ! -d "$dotfiles_dir/.git" ] && echo "Error: Dotfiles not found at $dotfiles_dir" && return 1
-    _dotfiles_git_check_owner "$dotfiles_dir" || return 1
+    if [ "$noninteractive" -eq 1 ]; then
+        DOTFILES_ASSUME_YES=1 ensure_git_safe_directory "$dotfiles_dir" || return 1
+    else
+        ensure_git_safe_directory "$dotfiles_dir" || return 1
+    fi
 
     cd "$dotfiles_dir" || return 1
 
@@ -793,11 +858,9 @@ update-dotfiles() {
     local target_profile
     target_profile="$(_dotfiles_prompt_profile "Which profile would you like?" --default-none)"
 
-    _switch_dotfiles_profile "$target_profile"
-
+    # The switch offers secret refresh once. Do not refresh again here.
     # Skills refresh in the background shell-startup job; --yes runs them directly.
-
-    _dotfiles_refresh_secrets_noninteractive
+    _switch_dotfiles_profile "$target_profile"
 
     echo -n "Reload shell configuration? (y/n): "
     read -r reload
@@ -835,6 +898,8 @@ _switch_dotfiles_profile() {
     echo "Error: Dotfiles directory '$dotfiles_dir' not found." >&2
     return 1
   fi
+
+  ensure_git_safe_directory "$dotfiles_dir" || return 1
 
   echo "Switching profile in $dotfiles_dir..."
   pushd "$dotfiles_dir" >/dev/null || return 1
@@ -911,12 +976,26 @@ _switch_dotfiles_profile() {
   fi
 
   if [[ "$target_profile" != agent ]] && _dotfiles_bulk_secrets_allowed &&
-    declare -F init-env-secrets >/dev/null && [ -t 0 ] && [ -t 1 ]; then
-    echo -n "Refresh all generated secrets now? (y/N): "
-    read -r refresh_secrets
+    [ -t 0 ] && [ -t 1 ]; then
+    if ! declare -F init-env-secrets >/dev/null; then
+      local secrets_file saved_secret_guard=0
+      secrets_file="$dotfiles_dir/common/.bashrc.d/secrets.bash"
+      [ -n "${_SECRET_AUTO_REFRESH_STARTED+x}" ] && saved_secret_guard=1
+      # shellcheck disable=SC1090
+      if [ -f "$secrets_file" ]; then
+        _SECRET_AUTO_REFRESH_STARTED=1
+        source "$secrets_file"
+      fi
+      [ "$saved_secret_guard" -eq 0 ] && unset _SECRET_AUTO_REFRESH_STARTED
+    fi
+    if declare -F init-env-secrets >/dev/null; then
+      local refresh_secrets=""
+      echo -n "Refresh all generated secrets now? (y/N): "
+      read -r refresh_secrets
 
-    if [[ "$refresh_secrets" =~ ^[yY]$ ]]; then
-      init-env-secrets --all
+      if [[ "$refresh_secrets" =~ ^[yY]$ ]]; then
+        init-env-secrets --all
+      fi
     fi
   fi
 
