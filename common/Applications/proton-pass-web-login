@@ -3,6 +3,7 @@
 PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 export PATH
 
+# shellcheck disable=SC2016 # executed inside the launched bash -lc
 run_web_login='set -u
 
 prompt_default() {
