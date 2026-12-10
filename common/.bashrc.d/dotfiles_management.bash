@@ -1213,29 +1213,96 @@ _dotfiles_backup_rendered_mcporter() {
     printf 'Moved rendered mcporter registry out of the stow package to %s\n' "$dest"
 }
 
+# The live registry can be the file inside the package when ~/.mcporter is
+# folded. Copy it out before the package file is moved, then put it back as a
+# regular mode-0600 file. A later secret refresh is not guaranteed: scoped
+# agents skip it, and a browse-only sync does not render the template.
+_dotfiles_capture_active_mcporter_registry() {
+    local dotfiles_dir="$1" home_registry package_json home_real package_real captured
+    home_registry="$HOME/.mcporter/mcporter.json"
+    [ -e "$home_registry" ] || [ -L "$home_registry" ] || return 0
+    home_real="$(_dotfiles_realpath "$home_registry")" || return 1
+    for package_json in "$dotfiles_dir"/*/.mcporter/mcporter.json; do
+        [ -e "$package_json" ] || [ -L "$package_json" ] || continue
+        package_real="$(_dotfiles_realpath "$package_json")" || return 1
+        [ "$package_real" = "$home_real" ] || continue
+        captured="$(mktemp)" || return 1
+        if ! cp -L -- "$package_json" "$captured"; then
+            rm -f -- "$captured"
+            return 1
+        fi
+        chmod 600 "$captured" || {
+            rm -f -- "$captured"
+            return 1
+        }
+        touch -r "$package_json" "$captured" 2>/dev/null || true
+        printf '%s\n' "$captured"
+        return 0
+    done
+}
+
+_dotfiles_restore_active_mcporter_registry() {
+    local captured="$1" home_dir home_registry
+    [ -n "$captured" ] || return 0
+    home_dir="$HOME/.mcporter"
+    home_registry="$home_dir/mcporter.json"
+    if [ -L "$home_dir" ] || [ ! -d "$home_dir" ]; then
+        rm -f -- "$captured"
+        printf 'mcporter home is not a real directory; the registry remains in ~/dotfiles-local-backups.\n' >&2
+        return 1
+    fi
+    if [ -L "$home_registry" ]; then
+        rm -- "$home_registry"
+    fi
+    if [ ! -e "$home_registry" ]; then
+        cp -- "$captured" "$home_registry" || {
+            rm -f -- "$captured"
+            return 1
+        }
+        chmod 600 "$home_registry" || {
+            rm -f -- "$captured"
+            return 1
+        }
+        touch -r "$captured" "$home_registry" 2>/dev/null || true
+        printf 'Kept the active mcporter registry at %s\n' "$home_registry"
+    fi
+    rm -f -- "$captured"
+}
+
 # Move a rendered registry that was written into a stow package, and replace
 # daemon symlinks that point into the checkout with an empty mode-0700 directory.
 # Key files stay where they are; mcporter creates a new key. Idempotent.
 _dotfiles_migrate_mcporter_runtime() {
     local dotfiles_dir package_json home_dir target child name had_daemon rel
-    local daemon entry replaced
+    local daemon entry replaced captured
     dotfiles_dir="$(_dotfiles_dir)"
     [ -d "$dotfiles_dir" ] || return 0
 
+    captured="$(_dotfiles_capture_active_mcporter_registry "$dotfiles_dir")" || return 1
+
     for package_json in "$dotfiles_dir"/*/.mcporter/mcporter.json; do
         [ -e "$package_json" ] || [ -L "$package_json" ] || continue
-        _dotfiles_backup_rendered_mcporter "$package_json" || return 1
+        if ! _dotfiles_backup_rendered_mcporter "$package_json"; then
+            rm -f -- "$captured"
+            return 1
+        fi
     done
 
     home_dir="$HOME/.mcporter"
     if [ -L "$home_dir" ] && _dotfiles_path_in_checkout "$home_dir"; then
-        target="$(_dotfiles_realpath "$home_dir")" || return 1
+        target="$(_dotfiles_realpath "$home_dir")" || {
+            rm -f -- "$captured"
+            return 1
+        }
         had_daemon=0
         if [ -e "$target/daemon" ] || [ -L "$target/daemon" ]; then
             had_daemon=1
         fi
         rm -- "$home_dir"
-        mkdir -m 0700 -- "$home_dir" || return 1
+        mkdir -m 0700 -- "$home_dir" || {
+            rm -f -- "$captured"
+            return 1
+        }
         if [ -d "$target" ]; then
             for child in "$target"/* "$target"/.[!.]* "$target"/..?*; do
                 [ -e "$child" ] || [ -L "$child" ] || continue
@@ -1261,38 +1328,40 @@ _dotfiles_migrate_mcporter_runtime() {
         fi
     fi
 
-    if [ -L "$home_dir" ]; then
-        return 0
+    if [ ! -L "$home_dir" ]; then
+        daemon="$home_dir/daemon"
+        replaced=0
+        if [ -L "$daemon" ] && _dotfiles_path_in_checkout "$daemon"; then
+            rm -- "$daemon"
+            replaced=1
+        elif [ -d "$daemon" ] && [ ! -L "$daemon" ]; then
+            if _dotfiles_path_in_checkout "$daemon"; then
+                printf 'Refusing to delete mcporter daemon state inside the dotfiles checkout: %s\n' "$daemon" >&2
+                rm -f -- "$captured"
+                return 1
+            fi
+            for entry in "$daemon"/* "$daemon"/.[!.]* "$daemon"/..?*; do
+                [ -L "$entry" ] || continue
+                if _dotfiles_path_in_checkout "$entry"; then
+                    replaced=1
+                    break
+                fi
+            done
+            if [ "$replaced" -eq 1 ]; then
+                rm -rf -- "$daemon"
+            fi
+        fi
+        if [ "$replaced" -eq 1 ]; then
+            if [ ! -d "$home_dir" ]; then
+                mkdir -m 0700 -- "$home_dir"
+            fi
+            mkdir -m 0700 -- "$daemon"
+            _dotfiles_report_mcporter_daemon_replacement
+        fi
     fi
 
-    daemon="$home_dir/daemon"
-    [ -e "$daemon" ] || [ -L "$daemon" ] || return 0
-    replaced=0
-    if [ -L "$daemon" ] && _dotfiles_path_in_checkout "$daemon"; then
-        rm -- "$daemon"
-        replaced=1
-    elif [ -d "$daemon" ] && [ ! -L "$daemon" ]; then
-        if _dotfiles_path_in_checkout "$daemon"; then
-            printf 'Refusing to delete mcporter daemon state inside the dotfiles checkout: %s\n' "$daemon" >&2
-            return 1
-        fi
-        for entry in "$daemon"/* "$daemon"/.[!.]* "$daemon"/..?*; do
-            [ -L "$entry" ] || continue
-            if _dotfiles_path_in_checkout "$entry"; then
-                replaced=1
-                break
-            fi
-        done
-        if [ "$replaced" -eq 1 ]; then
-            rm -rf -- "$daemon"
-        fi
-    fi
-    if [ "$replaced" -eq 1 ]; then
-        if [ ! -d "$home_dir" ]; then
-            mkdir -m 0700 -- "$home_dir"
-        fi
-        mkdir -m 0700 -- "$daemon"
-        _dotfiles_report_mcporter_daemon_replacement
+    if ! _dotfiles_restore_active_mcporter_registry "$captured"; then
+        return 1
     fi
 }
 

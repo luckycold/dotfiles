@@ -272,6 +272,8 @@ write_pass_cli "$fold_home/bin"
 : >"$fold_case/mcporter.log"
 init_repo "$fold_repo"
 plant_stray "$fold_repo" "STRAY-FOLDED"
+touch -d '2020-01-01 00:00:00' "$fold_repo/common/.mcporter/mcporter.json"
+touch -d '2024-01-01 00:00:00' "$fold_repo/common/.mcporter/mcporter.template.json"
 ln -s "$fold_repo/common/.mcporter" "$fold_home/.mcporter"
 fold_out=""
 fold_status=0
@@ -299,6 +301,88 @@ if HOME="$fold_home" DOTFILES_DIR="$fold_repo" \
   pass "stow after unfolding leaves the daemon and rendered registry in place"
 else
   fail "stow after unfolding adopted mcporter runtime files"
+fi
+
+# A folded registry is the only copy. Migration keeps it at ~/.mcporter even
+# when secret rendering does not run (scoped agents, browse-only sync).
+preserve_case="$work/preserve"
+preserve_repo="$preserve_case/dotfiles"
+preserve_home="$preserve_case/home"
+mkdir -p "$preserve_home/bin"
+write_pass_cli "$preserve_home/bin"
+: >"$preserve_case/mcporter.log"
+init_repo "$preserve_repo"
+python3 - "$preserve_repo/common/.mcporter/mcporter.json" <<'PY'
+import json
+import pathlib
+import sys
+path = pathlib.Path(sys.argv[1])
+path.write_text(json.dumps({"mcpServers": {"context7": {"baseUrl": "https://example.invalid"}}, "imports": []}) + "\n", encoding="utf-8")
+PY
+ln -s "$preserve_repo/common/.mcporter" "$preserve_home/.mcporter"
+preserve_out=""
+preserve_status=0
+preserve_out=$(
+  HOME="$preserve_home" \
+    DOTFILES_DIR="$preserve_repo" \
+    PATH="$preserve_home/bin:$PATH" \
+    MCPORTER_LOG="$preserve_case/mcporter.log" \
+    _dotfiles_migrate_mcporter_runtime 2>&1
+) || preserve_status=$?
+preserve_registry="$preserve_home/.mcporter/mcporter.json"
+if [ "$preserve_status" -eq 0 ] &&
+  [ ! -L "$preserve_home/.mcporter" ] &&
+  [ ! -L "$preserve_registry" ] &&
+  [ -f "$preserve_registry" ] &&
+  [ "$(stat -c %a "$preserve_registry")" = "600" ] &&
+  grep -q 'example.invalid' "$preserve_registry" &&
+  [ ! -e "$preserve_repo/common/.mcporter/mcporter.json" ] &&
+  grep -q 'example.invalid' "$preserve_home"/dotfiles-local-backups/mcporter.json.common.* &&
+  [[ "$preserve_out" == *"Kept the active mcporter registry at $preserve_registry"* ]]; then
+  pass "folded registry stays at ~/.mcporter/mcporter.json without a secret render"
+else
+  fail "folded registry was not preserved ($preserve_status): $preserve_out"
+fi
+browse_out=""
+browse_status=0
+browse_out=$(
+  HOME="$preserve_home" \
+    DOTFILES_DIR="$preserve_repo" \
+    PATH="$preserve_home/bin:$PATH" \
+    MCPORTER_LOG="$preserve_case/mcporter.log" \
+    _mcporter_apply_browse_server 2>&1
+) || browse_status=$?
+if [ "$browse_status" -eq 0 ] && grep -q 'example.invalid' "$preserve_registry"; then
+  pass "browse sync leaves the preserved registry in place"
+else
+  fail "browse sync dropped the preserved registry ($browse_status): $browse_out"
+fi
+
+# A separate home registry is not replaced by the package copy.
+distinct_home="$work/distinct-home"
+distinct_repo="$work/distinct-repo"
+mkdir -p "$distinct_home/.mcporter" "$distinct_home/bin"
+write_pass_cli "$distinct_home/bin"
+: >"$work/distinct-mcporter.log"
+init_repo "$distinct_repo"
+plant_stray "$distinct_repo" "PACKAGE-STRAW"
+printf 'HOME-REGISTRY\n' >"$distinct_home/.mcporter/mcporter.json"
+distinct_out=""
+distinct_status=0
+distinct_out=$(
+  HOME="$distinct_home" \
+    DOTFILES_DIR="$distinct_repo" \
+    PATH="$distinct_home/bin:$PATH" \
+    MCPORTER_LOG="$work/distinct-mcporter.log" \
+    _dotfiles_migrate_mcporter_runtime 2>&1
+) || distinct_status=$?
+if [ "$distinct_status" -eq 0 ] &&
+  [ "$(cat "$distinct_home/.mcporter/mcporter.json")" = "HOME-REGISTRY" ] &&
+  grep -q 'PACKAGE-STRAW' "$distinct_home"/dotfiles-local-backups/mcporter.json.common.* &&
+  [[ "$distinct_out" != *"Kept the active mcporter registry"* ]]; then
+  pass "a distinct home registry is left in place"
+else
+  fail "distinct home registry was replaced: $distinct_out"
 fi
 
 # The daemon directory itself is the symlink.
@@ -360,6 +444,8 @@ fi
 
 if [ ! -s "$symlink_case/mcporter.log" ] &&
   [ ! -s "$fold_case/mcporter.log" ] &&
+  [ ! -s "$preserve_case/mcporter.log" ] &&
+  [ ! -s "$work/distinct-mcporter.log" ] &&
   [ ! -s "$dirlink_case/mcporter.log" ] &&
   [ ! -s "$keep_case/mcporter.log" ]; then
   pass "migration does not invoke mcporter"
