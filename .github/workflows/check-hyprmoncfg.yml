@@ -1,0 +1,14 @@
+name: check-hyprmoncfg
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  hyprmoncfg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate hyprmoncfg profile exec fields
+        run: python3 .github/scripts/check-hyprmoncfg.py
