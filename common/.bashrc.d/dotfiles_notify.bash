@@ -21,23 +21,17 @@ send_dotfiles_notification() {
       -w \
       "$summary" "$body")
 
-    # Debug logging
-    # echo "Action received: $action" >> /tmp/dotfiles-notify.log
-
     case "$action" in
       default)
-        # Spawn update terminal in background
         if command -v omarchy 2>/dev/null; then
           omarchy-launch-floating-terminal-with-presentation "$update_command" &
         else
           xdg-terminal-exec --title="Dotfiles Update" -e bash -c "$update_command" &
         fi
 
-        # Wait for terminal to spawn
         sleep 1
         ;;
       dismiss|"")
-        # User dismissed or timed out, nothing to do
         ;;
     esac
   else

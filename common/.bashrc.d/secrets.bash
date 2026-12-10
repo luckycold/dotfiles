@@ -370,12 +370,20 @@ _startup_send_refresh_notification() {
 }
 
 _agent_skills_lock_state() {
-  local lock_file
+  local lock_file source_repo
 
-  if [ -n "${XDG_STATE_HOME-}" ]; then
+  if declare -F _agent_skills_lock_file >/dev/null; then
+    lock_file="$(_agent_skills_lock_file)"
+  elif [ -n "${XDG_STATE_HOME-}" ]; then
     lock_file="$XDG_STATE_HOME/skills/.skill-lock.json"
   else
     lock_file="$HOME/.agents/.skill-lock.json"
+  fi
+
+  if declare -F _agent_skills_source >/dev/null; then
+    source_repo="$(_agent_skills_source)"
+  else
+    source_repo="${AGENT_SKILLS_SOURCE:-luckycold/agent-skills}"
   fi
 
   [ -f "$lock_file" ] || return 0
@@ -384,15 +392,16 @@ _agent_skills_lock_state() {
   node -e '
     const fs = require("fs");
     const lock = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const sourceRepo = process.argv[2];
     const skills = lock.skills || {};
 
     for (const name of Object.keys(skills).sort()) {
       const skill = skills[name];
-      if (skill.source === "luckycold/agent-skills") {
-        process.stdout.write(`${name}\t${skill.skillFolderHash || ""}\n`);
+      if (skill.source === sourceRepo) {
+        process.stdout.write(name + "\t" + (skill.skillFolderHash || "") + "\n");
       }
     }
-  ' "$lock_file"
+  ' "$lock_file" "$source_repo"
 }
 
 # Refresh portable agent skills as part of the same background startup job used

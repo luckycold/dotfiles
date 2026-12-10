@@ -14,11 +14,11 @@ _exercism () {
   if [ "${#COMP_WORDS[@]}" -eq 2 ]; then
     case "${cur}" in
       -*)
-        COMPREPLY=( $( compgen -W  "${opts}" -- "${cur}" ) )
+        mapfile -t COMPREPLY < <(compgen -W "${opts}" -- "${cur}")
         return 0
         ;;
       *)
-        COMPREPLY=( $( compgen -W  "${commands}" "${cur}" ) )
+        mapfile -t COMPREPLY < <(compgen -W "${commands}" -- "${cur}")
         return 0
         ;;
     esac
@@ -27,15 +27,15 @@ _exercism () {
   if [ "${#COMP_WORDS[@]}" -eq 3 ]; then
     case "${prev}" in
       configure)
-        COMPREPLY=( $( compgen -W "${config_opts}" -- "${cur}" ) )
+        mapfile -t COMPREPLY < <(compgen -W "${config_opts}" -- "${cur}")
         return 0
         ;;
       version)
-        COMPREPLY=( $( compgen -W "${version_opts}" -- "${cur}" ) )
+        mapfile -t COMPREPLY < <(compgen -W "${version_opts}" -- "${cur}")
         return 0
         ;;
       help)
-        COMPREPLY=( $( compgen -W "${commands}" "${cur}" ) )
+        mapfile -t COMPREPLY < <(compgen -W "${commands}" -- "${cur}")
         return 0
         ;;
       *)

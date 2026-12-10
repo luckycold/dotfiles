@@ -32,7 +32,9 @@ auth_notify_pending() {
 notify() {
   local title="$1" msg="$2" urg="${3:-low}"
   echo "$title: $msg"
-  command -v notify-send >/dev/null && notify-send --urgency="$urg" "$title" "$msg" 2>/dev/null || true
+  if command -v notify-send >/dev/null; then
+    notify-send --urgency="$urg" "$title" "$msg" 2>/dev/null || true
+  fi
 }
 
 notify_secret_action() {
@@ -331,6 +333,7 @@ start_resume_monitor() {
 
   local coproc_write_fd
   resume_monitor_fd=${RESUME_MONITOR[0]}
+  # shellcheck disable=SC2153 # set by bash coproc RESUME_MONITOR
   resume_monitor_pid=$RESUME_MONITOR_PID
   coproc_write_fd=${RESUME_MONITOR[1]}
   exec {coproc_write_fd}>&- 2>/dev/null || true

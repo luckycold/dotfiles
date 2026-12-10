@@ -27,41 +27,12 @@ _notify_desktop() {
     notify-send "$@" 2>/dev/null
 }
 
-_dotfiles_notifications_available() {
-    # Prefer checking D-Bus ownership (most universal).
-    if command -v gdbus &>/dev/null; then
-        local has_owner
-        has_owner=$(gdbus call --session \
-            --dest org.freedesktop.DBus \
-            --object-path /org/freedesktop/DBus \
-            --method org.freedesktop.DBus.NameHasOwner \
-            org.freedesktop.Notifications 2>/dev/null) || return 1
-
-        case "$has_owner" in
-            *true*) return 0 ;;
-            *) return 1 ;;
-        esac
-    fi
-
-    # Fallback for systems without gdbus.
-    if command -v busctl &>/dev/null; then
-        busctl --user --quiet status org.freedesktop.Notifications >/dev/null 2>&1
-        return $?
-    fi
-
-    return 1
-}
-
-# Send notification about available updates
-# Wrapper to ensure we use the new action-based notification system
 send_update_notification() {
-    # If the new function exists, use it
     if command -v send_dotfiles_notification &>/dev/null; then
         send_dotfiles_notification
         return $?
     fi
 
-    # Fallback to sourcing the file if function not found (e.g. background subshell)
     local dotfiles_dir
     dotfiles_dir="$(_dotfiles_dir)"
     if [ -f "$dotfiles_dir/common/.bashrc.d/dotfiles_notify.bash" ]; then
@@ -72,7 +43,6 @@ send_update_notification() {
         fi
     fi
 
-    # Legacy fallback if something is really broken
     if command -v osascript &>/dev/null; then
         osascript -e 'display notification "Run update-dotfiles to update" with title "Dotfiles Update Available"' 2>/dev/null || return 1
     elif _notify_desktop "Dotfiles Update Available" "Run 'update-dotfiles' to update"; then
@@ -249,13 +219,15 @@ _agent_skills_move_old_links() {
 _agent_skills_restore_links() {
     local backup_dir="$1" moved backup partial
     while IFS=$'\t' read -r moved backup; do
-        [ -n "$moved" ] && { [ -e "$backup" ] || [ -L "$backup" ]; } || continue
+        if [ -z "$moved" ] || { [ ! -e "$backup" ] && [ ! -L "$backup" ]; }; then
+            continue
+        fi
         if [ -e "$moved" ] || [ -L "$moved" ]; then
             partial="$backup_dir/partial/${moved#"$HOME"/}"
-            mkdir -p "${partial%/*}" && mv -- "$moved" "$partial" || {
+            if ! mkdir -p "${partial%/*}" || ! mv -- "$moved" "$partial"; then
                 echo "Left $backup in place; could not move $moved aside." >&2
                 continue
-            }
+            fi
         fi
         mv -- "$backup" "$moved"
     done <<< "$2"
@@ -531,12 +503,15 @@ _dotfiles_auto_update_agent_skills() {
 
     # Pass only the required functions and settings (including unexported
     # AGENT_SKILLS_* overrides); never source shell startup files here.
-    # shellcheck disable=SC2046 # one function name per word
+    local -a skill_funcs=()
+    mapfile -t skill_funcs < <(
+        declare -F | awk '$3 ~ /^(_agent_skills_|_run_agent_skills_cli$|_remove_legacy_agent_skills_link$|update-agent-skills$)/ {print $3}'
+    )
     "$timeout_cmd" --kill-after=5s 120s env -u BASH_ENV bash --noprofile --norc -c \
         "_AGENT_SKILLS_CLI_PIN=$_AGENT_SKILLS_CLI_PIN
 _AGENT_SKILLS_NO_NODE=$_AGENT_SKILLS_NO_NODE
 $(declare -p AGENT_SKILLS_CLI_VERSION AGENT_SKILLS_SOURCE DOTFILES_DIR 2>/dev/null)
-$(declare -f _dotfiles_dir $(declare -F | awk '$3 ~ /^(_agent_skills_|_run_agent_skills_cli$|_remove_legacy_agent_skills_link$|update-agent-skills$)/ {print $3}'))
+$(declare -f _dotfiles_dir "${skill_funcs[@]}")
 update-agent-skills"
 }
 
@@ -623,7 +598,8 @@ _dotfiles_background_fetch_and_notify() {
 }
 
 _dotfiles_linked_persona() {
-    local dotfiles_dir="$(_dotfiles_dir)"
+    local dotfiles_dir
+    dotfiles_dir="$(_dotfiles_dir)"
     local profile profile_dir link target
     for profile in agent personal steamos; do
         [ -d "$dotfiles_dir/$profile" ] || continue
@@ -655,19 +631,25 @@ _dotfiles_linked_persona() {
 _dotfiles_live_state_dirs=(.agents .claude .grok)
 
 _dotfiles_restow_active() {
-    local dotfiles_dir="$(_dotfiles_dir)"
-    local persona dir
+    local dotfiles_dir persona dir
+    dotfiles_dir="$(_dotfiles_dir)"
     for dir in "${_dotfiles_live_state_dirs[@]}"; do
         [ -e "$HOME/$dir" ] || [ -L "$HOME/$dir" ] || mkdir -p "$HOME/$dir" || return 1
     done
     pushd "$dotfiles_dir" >/dev/null || return 1
     echo "Restowing 'common' profile..."
-    stow -R -t ~ common || { popd >/dev/null; return 1; }
+    if ! stow --no-folding -R -t ~ common; then
+        popd >/dev/null || true
+        return 1
+    fi
     if persona="$(_dotfiles_linked_persona)"; then
         echo "Restowing '$persona' profile..."
-        stow -R -t ~ "$persona" || { popd >/dev/null; return 1; }
+        if ! stow --no-folding -R -t ~ "$persona"; then
+            popd >/dev/null || true
+            return 1
+        fi
     fi
-    popd >/dev/null
+    popd >/dev/null || return 1
 }
 
 # Also detect a linked agent profile when a noninteractive shell loads only
@@ -727,6 +709,7 @@ _dotfiles_post_update_noninteractive() {
 # Run the post-update steps from the file on disk, not from the definitions
 # this shell loaded before the pull, so an updated updater takes effect at once.
 _dotfiles_post_update_from_disk() {
+    # shellcheck disable=SC2016 # inner bash expands $1
     env -u BASH_ENV DOTFILES_DIR="$(_dotfiles_dir)" \
         DOTFILES_SCOPED_AGENT="${DOTFILES_SCOPED_AGENT:-0}" \
         bash --noprofile --norc -c "$(declare -p AGENT_SKILLS_CLI_VERSION AGENT_SKILLS_SOURCE AGENT_SKILLS_AUTO_UPDATE 2>/dev/null)
@@ -734,12 +717,11 @@ _dotfiles_post_update_from_disk() {
         bash "$(_dotfiles_dir)/common/.bashrc.d/dotfiles_management.bash"
 }
 
-# Manual update command (includes profile management after update).
 # Agents should use: source this file, then `update-dotfiles --yes`.
 update-dotfiles() {
-    local dotfiles_dir
+    local dotfiles_dir original_dir local_head remote_head
     dotfiles_dir="$(_dotfiles_dir)"
-    local original_dir="$(pwd)"
+    original_dir="$(pwd)"
     local noninteractive=0
 
     while [ $# -gt 0 ]; do
@@ -767,12 +749,15 @@ update-dotfiles() {
 
     cd "$dotfiles_dir" || return 1
 
-    # Check for updates
     echo "Checking for updates..."
-    _dotfiles_git_locked 60 fetch --quiet || { echo "Failed to check for updates"; cd "$original_dir"; return 1; }
+    if ! _dotfiles_git_locked 60 fetch --quiet; then
+        echo "Failed to check for updates"
+        cd "$original_dir" || true
+        return 1
+    fi
 
-    local local_head=$(git rev-parse HEAD)
-    local remote_head=$(git rev-parse @{u} 2>/dev/null)
+    local_head="$(git rev-parse HEAD)"
+    remote_head="$(git rev-parse '@{u}' 2>/dev/null)"
 
     if [ "$local_head" = "$remote_head" ]; then
         echo "Already up to date!"
@@ -781,7 +766,7 @@ update-dotfiles() {
             _dotfiles_post_update_from_disk
             return $?
         fi
-        cd "$original_dir"
+        cd "$original_dir" || return 1
         return 0
     fi
 
@@ -789,7 +774,7 @@ update-dotfiles() {
         echo "Pulling updates (fast-forward only)..."
         if ! _dotfiles_git_locked 60 pull --ff-only; then
             echo "Fast-forward failed. Report the divergence; do not reset or force-push." >&2
-            cd "$original_dir"
+            cd "$original_dir" || true
             return 1
         fi
         cd "$original_dir" || return 1
@@ -798,29 +783,15 @@ update-dotfiles() {
         return 0
     fi
 
-    # Pull updates
     echo "Pulling updates..."
-    _dotfiles_git_locked 60 pull || { echo "Failed to pull updates"; cd "$original_dir"; return 1; }
-
-    # Ask for profile
-    local profiles=()
-    local i=1
-
-    echo "Which profile would you like?"
-    echo "  1) none (common only)"
-    while IFS= read -r profile; do
-      ((i++))
-      profiles+=("$profile")
-      echo "  $i) $profile"
-    done < <(_list_dotfiles_profiles)
-    echo ""
-    echo -n "Enter choice [1-$i]: "
-    read -r choice
-
-    local target_profile="none"
-    if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 2 && choice <= i )); then
-      target_profile="${profiles[$((choice - 2))]}"
+    if ! _dotfiles_git_locked 60 pull; then
+        echo "Failed to pull updates"
+        cd "$original_dir" || true
+        return 1
     fi
+
+    local target_profile
+    target_profile="$(_dotfiles_prompt_profile "Which profile would you like?" --default-none)"
 
     _switch_dotfiles_profile "$target_profile"
 
@@ -828,7 +799,6 @@ update-dotfiles() {
 
     _dotfiles_refresh_secrets_noninteractive
 
-    # Ask to reload bashrc
     echo -n "Reload shell configuration? (y/n): "
     read -r reload
 
@@ -837,8 +807,6 @@ update-dotfiles() {
         echo "Configuration reloaded"
     fi
 
-    # Send completion notification since we actually updated
-    # Prefer notifications when available, fall back to terminal output.
     if command -v notify-send &>/dev/null; then
         if ! notify-send -u normal -i dialog-information "Update Complete" "Restart your terminals to apply changes" 2>/dev/null; then
             echo "Update complete. Restart your terminals to apply changes."
@@ -847,12 +815,9 @@ update-dotfiles() {
         echo "Update complete. Restart your terminals to apply changes."
     fi
 
-    cd "$original_dir"
+    cd "$original_dir" || return 1
 }
 
-# --- Dotfiles Profile Management Functions ---
-
-# Internal function to switch stow profiles
 _skip_dotfiles_profile() {
   local dir="$1"
   [[ "$dir" == .* || "$dir" == "common" || "$dir" == "bootstrap" || "$dir" == "root" || "$dir" == *-root ]]
@@ -876,13 +841,13 @@ _switch_dotfiles_profile() {
 
   if [[ -n "$target_profile" && "$target_profile" != "none" && "$target_profile" != "common" ]] && _skip_dotfiles_profile "$target_profile"; then
     echo "Error: '$target_profile' is not a home profile. Root-target packages must be applied explicitly with sudo stow -t /." >&2
-    popd >/dev/null
+    popd >/dev/null || true
     return 1
   fi
 
   if [[ -n "$target_profile" && "$target_profile" != "none" && "$target_profile" != "common" && ! -d "$target_profile" ]]; then
     echo "Error: Profile directory '$target_profile' not found." >&2
-    popd >/dev/null
+    popd >/dev/null || true
     return 1
   fi
 
@@ -910,12 +875,12 @@ _switch_dotfiles_profile() {
   echo "Checking profile switch for conflicts..."
   if ! stow -n "${stow_args[@]}"; then
     echo "Profile switch aborted; existing links are unchanged." >&2
-    popd >/dev/null
+    popd >/dev/null || true
     return 1
   fi
   if ! stow "${stow_args[@]}"; then
     echo "Error applying profile switch." >&2
-    popd >/dev/null
+    popd >/dev/null || true
     return 1
   fi
 
@@ -925,9 +890,8 @@ _switch_dotfiles_profile() {
     echo "Profile '$target_profile' stowed successfully."
   fi
 
-  popd >/dev/null
+  popd >/dev/null || return 1
 
-  # Reload Hyprland configuration if applicable
   if command -v hyprctl &>/dev/null && pgrep -x Hyprland &>/dev/null; then
     echo "Reloading Hyprland configuration..."
     if ! hyprctl reload; then
@@ -941,13 +905,11 @@ _switch_dotfiles_profile() {
     fi
   fi
 
-  # Reload systemd user units if applicable
   if command -v systemctl &>/dev/null; then
     echo "Reloading systemd user units..."
     systemctl --user daemon-reload >/dev/null 2>&1
   fi
 
-  # Offer to refresh generated secrets for the new active profile.
   if [[ "$target_profile" != agent ]] && _dotfiles_bulk_secrets_allowed &&
     declare -F init-env-secrets >/dev/null && [ -t 0 ] && [ -t 1 ]; then
     echo -n "Refresh all generated secrets now? (y/N): "
@@ -961,7 +923,6 @@ _switch_dotfiles_profile() {
   echo "Profile switch complete."
 }
 
-# List available profiles
 _list_dotfiles_profiles() {
   local dotfiles_dir
   dotfiles_dir="$(_dotfiles_dir)"
@@ -977,44 +938,52 @@ _list_dotfiles_profiles() {
   printf '%s\n' "${profiles[@]}"
 }
 
-# Function to manually switch profiles
-# Usage: stow-profile [profile_name]
+_dotfiles_prompt_profile() {
+  local header="$1"
+  local default_none=0
+  [ "${2:-}" = "--default-none" ] && default_none=1
+
+  local profiles=() profile choice
+  local i=1
+
+  echo "$header" >&2
+  echo "  1) none (common only)" >&2
+  while IFS= read -r profile; do
+    [ -n "$profile" ] || continue
+    ((i+=1))
+    profiles+=("$profile")
+    echo "  $i) $profile" >&2
+  done < <(_list_dotfiles_profiles)
+  echo "" >&2
+  printf 'Enter choice [1-%d]: ' "$i" >&2
+  read -r choice
+
+  if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 2 && choice <= i )); then
+    printf '%s\n' "${profiles[$((choice - 2))]}"
+    return 0
+  fi
+
+  if [ "$default_none" -eq 1 ] || [ "$choice" = "1" ]; then
+    printf 'none\n'
+    return 0
+  fi
+
+  if [ -z "$choice" ]; then
+    echo "No selection made. Aborting." >&2
+  else
+    echo "Invalid choice. Aborting." >&2
+  fi
+  return 1
+}
+
 stow-profile() {
   local target_profile="$1"
 
-  # If no argument provided, show numbered menu
   if [[ -z "$target_profile" ]]; then
-    local profiles=()
-    local i=1
-
-    echo "Available profiles:"
-    echo "  1) none (common only)"
-    while IFS= read -r profile; do
-      ((i++))
-      profiles+=("$profile")
-      echo "  $i) $profile"
-    done < <(_list_dotfiles_profiles)
-    echo ""
-    echo -n "Enter choice [1-$i]: "
-    read -r choice
-
-    if [[ -z "$choice" ]]; then
-      echo "No selection made. Aborting."
-      return 1
-    fi
-
-    if [[ "$choice" == "1" ]]; then
-      target_profile="none"
-    elif [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 2 && choice <= i )); then
-      target_profile="${profiles[$((choice - 2))]}"
-    else
-      echo "Invalid choice. Aborting."
-      return 1
-    fi
+    target_profile="$(_dotfiles_prompt_profile "Available profiles:")" || return 1
   fi
 
   _switch_dotfiles_profile "$target_profile"
 }
 
-# Run check on shell startup
 background_dotfiles_check
