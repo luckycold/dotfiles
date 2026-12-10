@@ -1,0 +1,25 @@
+#!/bin/bash
+# Reseal a Clevis TPM2 (PCR 7) LUKS binding for the CURRENT boot setup
+# (undocked / eGPU / Thunderbolt dock each change PCR 7 via option ROMs).
+# Slots already resealed for another setup are recorded in $REC and never reused
+# automatically. Override with: tpm-reseal-here --slot N
+if [[ $EUID -ne 0 ]]; then exec sudo "$0" "$@"; fi
+D=${TPM_LUKS_DEV:-/dev/nvme0n1p2}
+REC=/var/lib/tpm-reseal/used-slots
+mkdir -p "${REC%/*}"; touch "$REC"
+force=""; [[ $1 == --slot ]] && force=$2
+slots=$(clevis luks list -d "$D" | awk -F: '/tpm2/{print $1}')
+for s in $slots; do
+  if clevis luks pass -d "$D" -s "$s" >/dev/null 2>&1; then
+    echo "Slot $s already unlocks this setup. Nothing to do."; exit 0
+  fi
+done
+if [[ -n $force ]]; then s=$force; else
+  s=""; for x in $slots; do grep -qx "$x" "$REC" || { s=$x; break; }; done
+  [[ -z $s ]] && { echo "Every TPM slot is in use for another setup. Run with --slot N, or add one: clevis luks bind -d $D tpm2 '{\"pcr_bank\":\"sha256\",\"pcr_ids\":\"7\"}'"; exit 1; }
+fi
+echo "No slot matches this setup. Resealing slot $s (enter your DISK passphrase)."
+clevis luks regen -q -d "$D" -s "$s" 2> >(grep --line-buffered -v -E "esys|tpm2_unseal|Esys_|Unsealing jwk" >&2) || { echo "Reseal failed."; exit 1; }
+if clevis luks pass -d "$D" -s "$s" >/dev/null 2>&1; then
+  grep -qx "$s" "$REC" || echo "$s" >> "$REC"; echo "Slot $s now unlocks this setup."
+else echo "Reseal failed."; exit 1; fi
