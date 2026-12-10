@@ -1160,16 +1160,153 @@ _dotfiles_linked_persona() {
     return 1
 }
 
+# A path whose canonical location is inside the dotfiles checkout.
+_dotfiles_path_in_checkout() {
+    local path="$1" root real
+    [ -n "$path" ] || return 1
+    root="$(_dotfiles_realpath "$(_dotfiles_dir)")" || return 1
+    real="$(_dotfiles_realpath "$path")" || return 1
+    case "$real/" in
+        "$root/"*) return 0 ;;
+    esac
+    return 1
+}
+
+_dotfiles_realpath() {
+    if command -v realpath >/dev/null 2>&1; then
+        realpath -m -- "$1"
+    else
+        python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
+    fi
+}
+
+# mcporter's `daemon migrate` repairs a real mode-0755 directory only.
+# Symlinks need this replacement; the command leaves them in place.
+_dotfiles_report_mcporter_daemon_replacement() {
+    printf '%s\n' "Replaced symlinked mcporter daemon state with an empty $HOME/.mcporter/daemon (mode 0700). mcporter regenerates the daemon key."
+    printf '%s\n' "If mcporter reports 'Previous daemon exited unexpectedly', verify the old daemon's transports have exited, then remove ~/.mcporter/daemon/user.json and ~/.mcporter/daemon/user.sock."
+    printf '%s\n' "A real daemon directory at mode 0755: inspect with 'mcporter daemon migrate', then 'mcporter daemon migrate --stop-legacy --confirmed-drained'."
+}
+
+_dotfiles_backup_rendered_mcporter() {
+    local package_json="$1" backup_dir stamp dest profile n
+    [ -e "$package_json" ] || [ -L "$package_json" ] || return 0
+    if [ -d "$package_json" ] && [ ! -L "$package_json" ]; then
+        printf 'Rendered mcporter path is a directory: %s\n' "$package_json" >&2
+        return 1
+    fi
+    backup_dir="$HOME/dotfiles-local-backups"
+    mkdir -p -- "$backup_dir"
+    chmod 700 "$backup_dir" || return 1
+    profile="$(basename -- "$(dirname -- "$(dirname -- "$package_json")")")"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    dest="$backup_dir/mcporter.json.${profile}.${stamp}"
+    n=2
+    while [ -e "$dest" ] || [ -L "$dest" ]; do
+        dest="$backup_dir/mcporter.json.${profile}.${stamp}-$n"
+        n=$((n + 1))
+    done
+    mv -- "$package_json" "$dest"
+    if [ ! -L "$dest" ]; then
+        chmod 600 "$dest" || return 1
+    fi
+    printf 'Moved rendered mcporter registry out of the stow package to %s\n' "$dest"
+}
+
+# Move a rendered registry that was written into a stow package, and replace
+# daemon symlinks that point into the checkout with an empty mode-0700 directory.
+# Key files stay where they are; mcporter creates a new key. Idempotent.
+_dotfiles_migrate_mcporter_runtime() {
+    local dotfiles_dir package_json home_dir target child name had_daemon rel
+    local daemon entry replaced
+    dotfiles_dir="$(_dotfiles_dir)"
+    [ -d "$dotfiles_dir" ] || return 0
+
+    for package_json in "$dotfiles_dir"/*/.mcporter/mcporter.json; do
+        [ -e "$package_json" ] || [ -L "$package_json" ] || continue
+        _dotfiles_backup_rendered_mcporter "$package_json" || return 1
+    done
+
+    home_dir="$HOME/.mcporter"
+    if [ -L "$home_dir" ] && _dotfiles_path_in_checkout "$home_dir"; then
+        target="$(_dotfiles_realpath "$home_dir")" || return 1
+        had_daemon=0
+        if [ -e "$target/daemon" ] || [ -L "$target/daemon" ]; then
+            had_daemon=1
+        fi
+        rm -- "$home_dir"
+        mkdir -m 0700 -- "$home_dir" || return 1
+        if [ -d "$target" ]; then
+            for child in "$target"/* "$target"/.[!.]* "$target"/..?*; do
+                [ -e "$child" ] || [ -L "$child" ] || continue
+                name="${child##*/}"
+                case "$name" in
+                    mcporter.json|credentials.json|daemon) continue ;;
+                esac
+                if [ -e "$home_dir/$name" ] || [ -L "$home_dir/$name" ]; then
+                    continue
+                fi
+                # Relative links match what Stow records as owned. Absolute
+                # links make the following restow abort.
+                if ! command -v python3 >/dev/null 2>&1; then
+                    continue
+                fi
+                rel="$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$child" "$home_dir")"
+                ln -s -- "$rel" "$home_dir/$name"
+            done
+        fi
+        if [ "$had_daemon" -eq 1 ]; then
+            mkdir -m 0700 -- "$home_dir/daemon"
+            _dotfiles_report_mcporter_daemon_replacement
+        fi
+    fi
+
+    if [ -L "$home_dir" ]; then
+        return 0
+    fi
+
+    daemon="$home_dir/daemon"
+    [ -e "$daemon" ] || [ -L "$daemon" ] || return 0
+    replaced=0
+    if [ -L "$daemon" ] && _dotfiles_path_in_checkout "$daemon"; then
+        rm -- "$daemon"
+        replaced=1
+    elif [ -d "$daemon" ] && [ ! -L "$daemon" ]; then
+        if _dotfiles_path_in_checkout "$daemon"; then
+            printf 'Refusing to delete mcporter daemon state inside the dotfiles checkout: %s\n' "$daemon" >&2
+            return 1
+        fi
+        for entry in "$daemon"/* "$daemon"/.[!.]* "$daemon"/..?*; do
+            [ -L "$entry" ] || continue
+            if _dotfiles_path_in_checkout "$entry"; then
+                replaced=1
+                break
+            fi
+        done
+        if [ "$replaced" -eq 1 ]; then
+            rm -rf -- "$daemon"
+        fi
+    fi
+    if [ "$replaced" -eq 1 ]; then
+        if [ ! -d "$home_dir" ]; then
+            mkdir -m 0700 -- "$home_dir"
+        fi
+        mkdir -m 0700 -- "$daemon"
+        _dotfiles_report_mcporter_daemon_replacement
+    fi
+}
+
 # Live state directories that the repo adds a few files to (for example
 # ~/.grok/AGENTS.md) while tools write their own state there (skills.sh into
-# ~/.agents, Claude Code into ~/.claude). Create them first, so a folding
-# `stow -R` links only the files and never turns the whole directory into a
-# link into the checkout.
-_dotfiles_live_state_dirs=(.agents .claude .grok)
+# ~/.agents, Claude Code into ~/.claude, mcporter into ~/.mcporter). Create
+# them first, so a folding `stow -R` links only the files and never turns the
+# whole directory into a link into the checkout.
+_dotfiles_live_state_dirs=(.agents .claude .grok .mcporter)
 
 _dotfiles_restow_active() {
     local dotfiles_dir persona dir
     dotfiles_dir="$(_dotfiles_dir)"
+    _dotfiles_migrate_mcporter_runtime || return 1
     for dir in "${_dotfiles_live_state_dirs[@]}"; do
         [ -e "$HOME/$dir" ] || [ -L "$HOME/$dir" ] || mkdir -p "$HOME/$dir" || return 1
     done
@@ -1411,6 +1548,7 @@ _switch_dotfiles_profile() {
   fi
 
   ensure_git_safe_directory "$dotfiles_dir" || return 1
+  _dotfiles_migrate_mcporter_runtime || return 1
 
   echo "Switching profile in $dotfiles_dir..."
   pushd "$dotfiles_dir" >/dev/null || return 1

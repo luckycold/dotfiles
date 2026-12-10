@@ -29,6 +29,14 @@ for skill_dir in '\.agents/skills' '\.claude/skills'; do
   fi
 done
 
+for mcporter_rule in '\.mcporter/daemon' '\.mcporter/mcporter\\.json' '\.mcporter/credentials\\.json'; do
+  if [ -f "$repo_root/common/.stow-local-ignore" ] &&
+    ! grep -Eq "$mcporter_rule" "$repo_root/common/.stow-local-ignore"; then
+    echo "ERROR: common/.stow-local-ignore must exclude $mcporter_rule so GNU Stow never owns mcporter runtime state." >&2
+    status=1
+  fi
+done
+
 # 2. Verify every tracked symlink resolves to an existing target.
 while IFS= read -r -d '' rel; do
   full="$repo_root/$rel"
@@ -93,6 +101,10 @@ if [ -d "$repo_root/root" ]; then
 fi
 
 if [ "$status" -ne 0 ]; then
+  exit 1
+fi
+
+if ! bash "$repo_root/.github/scripts/test-mcporter-runtime.sh" "$repo_root"; then
   exit 1
 fi
 

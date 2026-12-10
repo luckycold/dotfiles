@@ -28,3 +28,10 @@ _darcs
 # keep GNU Stow from owning runtime copies or legacy skills links.
 ^/\.agents/skills(?:/|$)
 ^/\.claude/skills(?:/|$)
+
+# mcporter runtime stays in the home directory. The daemon rejects symlinked
+# keys and requires ~/.mcporter/daemon to be mode 0700. init-env-secrets renders
+# the registry to ~/.mcporter/mcporter.json; the template stays tracked.
+^/\.mcporter/daemon(?:/|$)
+^/\.mcporter/mcporter\.json$
+^/\.mcporter/credentials\.json$

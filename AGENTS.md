@@ -7,7 +7,7 @@
 - Use dry runs before changes: `stow -n -t ~ common`.
 - `root/` is for system-level files (target `/`), not `$HOME`.
 - Luke-authored portable agent skills live only in `luckycold/agent-skills`. Do not track a skills tree in this repo. `update-agent-skills` installs them into `~/.agents/skills` (and `~/.claude/skills` links) with the pinned skills.sh CLI; `update-dotfiles --yes` runs it. GNU Stow ignores `~/.agents/skills`.
-- `~/.mcporter/mcporter.json` is the canonical MCP registry. Agent harnesses connect only through `~/.local/bin/mcporter-mcp`.
+- `~/.mcporter/mcporter.json` is the canonical MCP registry. Agent harnesses connect only through `~/.local/bin/mcporter-mcp`. Stow does not manage that rendered file or `~/.mcporter/daemon`; `update-dotfiles` replaces a daemon symlink into this checkout with an empty mode-0700 directory.
 
 ## Secret templates
 - Secret-backed configs use `*.template.*` filenames (for example `foo.template.json` -> `foo.json`).
