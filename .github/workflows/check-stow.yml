@@ -1,0 +1,16 @@
+name: check-stow
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  stow-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install GNU Stow
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq stow
+      - name: Run Stow dry-runs and symlink integrity checks
+        run: bash .github/scripts/check-stow.sh
