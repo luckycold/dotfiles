@@ -1,4 +1,7 @@
-# Let Aquamarine discover both GPUs so the AOC connected to the eGPU works.
-# Native discovery prioritizes the GPU with the built-in laptop panel and
-# avoids unstable cardN paths. Keep the eGPU connected during the session.
+# Aquamarine's native GPU discovery is used (no AQ_DRM_DEVICES pin). The
+# Thunderbolt eGPU is kept out of the compositor by
+# /etc/udev/rules.d/72-egpu-offload-only.rules (it moves the eGPU's card node to
+# seat-egpu, so Aquamarine/logind never open it). Apps use it only through
+# `egpu run` (render node). Monitors cabled to the eGPU's own ports stay dark.
+# Safe unplug: `egpu eject` (lucky.egpu plugin), then pull the cable.
 unset AQ_DRM_DEVICES

@@ -392,10 +392,12 @@ Docked suspend still resumes with AMD USB4 display-tunnel failures (`DPIA AUX fa
 
 The older eGPU hibernation drop-ins remain useful if the docked-sleep guard is removed after a driver fix. A matching upstream Sandman change is proposed in [lgse/sandman#14](https://github.com/lgse/sandman/pull/14).
 
-The eGPU now connects to the laptop through its own Thunderbolt cable and drives the middle AOC directly; the left Dell uses the OWC Go Dock on a separate Thunderbolt connection. Hyprland uses both GPUs through Aquamarine's native discovery, which prioritizes the GPU with the built-in laptop panel. Keep the eGPU connected during the desktop session: losing it (undock, failed resume) can abort the compositor.
+The eGPU is offload-only: Hyprland never opens it, so unplugging it cannot abort the compositor. `72-egpu-offload-only.rules` gives the eGPU's DRM card `ID_SEAT=seat-egpu` and drops `master-of-seat`, so Aquamarine skips it and logind refuses `TakeDevice` for it (verified: Hyprland holds `card1`/`renderD128` only). Apps render on it through its render node with `egpu run <cmd>` (Mesa `DRI_PRIME` + `MESA_VK_DEVICE_SELECT`). `egpu eject` (the `lucky.egpu` Omarchy plugin, repo `luckycold/omarchy.egpu`) refuses if the compositor holds the card, lists/closes GPU clients, removes the enclosure's PCIe subtree, and says when it is safe to unplug; `egpu reattach` rescans. Monitors cabled to the eGPU's own ports stay dark by design: cable them to the dock or a laptop expansion card.
 
-- `root/etc/udev/rules.d/60-drm-igpu.rules` - stable `/dev/dri/igpu` symlink for the iGPU (PCI `0000:c1:00.0`), because `cardN` numbers swap when the eGPU is attached and `AQ_DRM_DEVICES` splits on `:`, which rules out `/dev/dri/by-path` names.
-- `personal/.config/uwsm/env.d/30-aq-gpus` - unsets the former iGPU-only `AQ_DRM_DEVICES` restriction so monitors connected to the eGPU can work. Uses [Aquamarine's native GPU discovery](https://github.com/hyprwm/aquamarine/blob/v0.15.0/src/backend/drm/DRM.cpp); takes effect at the next login.
+- `root/etc/udev/rules.d/72-egpu-offload-only.rules` - the seat rule above. Takes effect for a GPU that is added after it is installed; reboot once after the first install.
+- `root/etc/udev/rules.d/73-thunderbolt-runtime-pm.rules` - keeps runtime PM off on the Goshen Ridge dock bridge and Titan Ridge USB controller (stops an ACPI GPE 0x10 wakeup loop).
+- `personal/.config/uwsm/env.d/30-aq-gpus` - leaves `AQ_DRM_DEVICES` unset (native discovery).
+- `root/etc/udev/rules.d/60-drm-igpu.rules` - optional stable `/dev/dri/igpu` symlink for the iGPU. Not required now that the eGPU is hidden from the compositor.
 
 Install or refresh them as real root-owned copies:
 
@@ -407,8 +409,10 @@ for kind in suspend suspend-then-hibernate hibernate hybrid-sleep; do
   sudo install -Dm 0644 "root/etc/systemd/system/systemd-$kind.service.d/20-thunderbolt-sleep-guard.conf" "/etc/systemd/system/systemd-$kind.service.d/20-thunderbolt-sleep-guard.conf"
 done
 sudo systemctl daemon-reload
-sudo install -Dm 0644 root/etc/udev/rules.d/60-drm-igpu.rules /etc/udev/rules.d/60-drm-igpu.rules
-sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=drm --action=change
+sudo install -Dm 0644 root/etc/udev/rules.d/72-egpu-offload-only.rules /etc/udev/rules.d/72-egpu-offload-only.rules
+sudo install -Dm 0644 root/etc/udev/rules.d/73-thunderbolt-runtime-pm.rules /etc/udev/rules.d/73-thunderbolt-runtime-pm.rules
+sudo udevadm control --reload
+# Do not `udevadm trigger` the drm subsystem while an eGPU is attached: the seat rule would take effect under the running compositor. Reboot instead.
 ```
 
 The remaining Omarchy-specific pieces are:
