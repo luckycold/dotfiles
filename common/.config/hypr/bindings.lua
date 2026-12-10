@@ -92,6 +92,9 @@ o.bind("SUPER + SHIFT + G", "Beeper", { launch = "beeper", focus = "beeper" })
 hl.unbind("SUPER + SHIFT + SLASH")
 o.bind("SUPER + SHIFT + SLASH", "Passwords", { launch = "proton-pass", focus = "proton-pass" })
 
+-- Omarchy defaults bind SUPER+SHIFT+D to Docker (lazydocker) when installed.
+o.rebind("SUPER + SHIFT + D", "Discord", { launch = "discord", focus = "^discord$" })
+
 -- Omarchy 4.5 stable binds SUPER+SHIFT+T to Activity (btop) as well.
 hl.unbind("SUPER + SHIFT + T")
 o.bind("SUPER + SHIFT + T", "Activity", { tui = "btop" })
@@ -109,6 +112,8 @@ o.bind("SUPER + SHIFT + CTRL + R", "Remove flatpak package",
 o.bind("SUPER + SHIFT + R", "Remove package", "omarchy-launch-floating-terminal-with-presentation omarchy-pkg-remove")
 o.bind("SUPER + SHIFT + U", "Update Omarchy",
   "omarchy-launch-floating-terminal-with-presentation " .. home .. "/Applications/omarchy-update-with-flatpak")
+o.bind("SUPER + SHIFT + CTRL + S", "Passwordless sudo",
+  "omarchy-launch-floating-terminal-with-presentation omarchy-sudo-passwordless")
 
 if o.cmd_present("voxtype") then
   o.bind("F8", "Cancel dictation", "voxtype record cancel")
@@ -122,9 +127,28 @@ hl.bind("CTRL + SHIFT + 2", hl.dsp.global("com.t3tools.T3Code:capture-window"))
 -- Dictation keys from before Alt + Space and Right Alt became the defaults.
 -- Remove these lines to give the keys back to applications.
 if o.dictation_installed and o.dictation_installed() then
-  o.bind("SUPER + CTRL + X", "Toggle dictation", "omarchy-dictation toggle")
+  o.rebind("SUPER + CTRL + X", "Toggle dictation", "omarchy-dictation toggle")
   o.bind_hold("F9", "Start dictation (push-to-talk)", "omarchy-dictation start", "Stop dictation (push-to-talk)", "omarchy-dictation stop")
 end
+
+-- Open a new Work container tab in Brave Origin (active only when brave-origin is focused,
+-- since Brave does not yet have a native keyboard shortcut for opening container tabs).
+local brave_work_tab_bind = hl.bind(
+  "CTRL + ALT + T",
+  hl.dsp.exec_cmd("brave-origin --container=Work https://kagi.com"),
+  { description = "New Work container tab (Brave Origin)" }
+)
+
+local function sync_brave_work_tab_bind(window)
+  if brave_work_tab_bind == nil or tostring(brave_work_tab_bind) == "HL.Keybind(expired)" then
+    return
+  end
+
+  brave_work_tab_bind:set_enabled(window ~= nil and window.class == "brave-origin")
+end
+
+sync_brave_work_tab_bind(hl.get_active_window())
+hl.on("window.active", sync_brave_work_tab_bind)
 
 -- BEGIN Sandman lid action override
 -- Sandman manages laptop lid-close actions. Omarchy's default lid-close

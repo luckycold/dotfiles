@@ -1,5 +1,6 @@
 [tools]
 "github:max-baz/wluma" = "latest"
+node = "26.14.0"
 "npm:@mem0/cli" = "latest"
 "npm:mcporter" = "latest"
 "npm:ntn" = "latest"

@@ -21,7 +21,7 @@
       "scale": 1.33333,
       "vrr": 0,
       "transform": 0,
-      "bitdepth": 8,
+      "bitdepth": 10,
       "cm": "srgb",
       "sdr_brightness": 1,
       "sdr_saturation": 1,
