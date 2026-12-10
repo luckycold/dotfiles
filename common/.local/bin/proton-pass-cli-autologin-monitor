@@ -37,30 +37,8 @@ notify() {
   fi
 }
 
-notify_secret_action() {
-  local secret_type="$1" title="$2" msg="$3" action_label="$4"
-  echo "$title: $msg"
-
-  if auth_notify_pending; then
-    echo "Auth notification already pending; not queueing another."
-    return
-  fi
-
-  if [ ! -x "$SECRET_UPDATE_HELPER" ] || ! command -v notify-send >/dev/null 2>&1; then
-    notify "$title" "$msg" critical
-    return
-  fi
-
-  {
-    local action
-    action="$(notify-send --urgency=critical --app-name="Proton Pass" --action="default=$action_label" --wait "$title" "$msg" 2>/dev/null)"
-    [ "$action" = default ] && "$SECRET_UPDATE_HELPER" "$secret_type" >/dev/null 2>&1 &
-  } &
-}
-
-notify_interactive_auth_action() {
-  local title="Proton Pass Login Rejected"
-  local msg="PAT login failed. Click to refresh Proton Pass auth in the web UI."
+notify_auth_action() {
+  local mode="$1" title="$2" msg="$3" extra="${4:-}"
   echo "$title: $msg"
 
   if auth_notify_pending; then
@@ -73,38 +51,48 @@ notify_interactive_auth_action() {
     return
   fi
 
-  {
-    local action
-    action="$(notify-send --urgency=critical --app-name="Proton Pass" --action="default=Run web login" --action="pat=Store PAT" --wait "$title" "$msg" 2>/dev/null)"
-    case "$action" in
-    default) [ -x "$WEB_LOGIN_HELPER" ] && "$WEB_LOGIN_HELPER" >/dev/null 2>&1 & ;;
-    pat) [ -x "$SECRET_UPDATE_HELPER" ] && "$SECRET_UPDATE_HELPER" pat >/dev/null 2>&1 & ;;
-    esac
-  } &
+  case "$mode" in
+  secret)
+    local secret_type="$extra" action_label="${5:-Update secret}"
+    if [ ! -x "$SECRET_UPDATE_HELPER" ]; then
+      notify "$title" "$msg" critical
+      return
+    fi
+    {
+      local action
+      action="$(notify-send --urgency=critical --app-name="Proton Pass" --action="default=$action_label" --wait "$title" "$msg" 2>/dev/null)"
+      [ "$action" = default ] && "$SECRET_UPDATE_HELPER" "$secret_type" >/dev/null 2>&1 &
+    } &
+    ;;
+  web)
+    if [ "$extra" = require-web-helper ] && [ ! -x "$WEB_LOGIN_HELPER" ]; then
+      notify "$title" "$msg" critical
+      return
+    fi
+    {
+      local action
+      action="$(notify-send --urgency=critical --app-name="Proton Pass" --action="default=Run web login" --action="pat=Store PAT" --wait "$title" "$msg" 2>/dev/null)"
+      case "$action" in
+      default) [ -x "$WEB_LOGIN_HELPER" ] && "$WEB_LOGIN_HELPER" >/dev/null 2>&1 & ;;
+      pat) [ -x "$SECRET_UPDATE_HELPER" ] && "$SECRET_UPDATE_HELPER" pat >/dev/null 2>&1 & ;;
+      esac
+    } &
+    ;;
+  esac
+}
+
+notify_secret_action() {
+  notify_auth_action secret "$2" "$3" "$1" "$4"
+}
+
+notify_interactive_auth_action() {
+  notify_auth_action web \
+    "Proton Pass Login Rejected" \
+    "PAT login failed. Click to refresh Proton Pass auth in the web UI."
 }
 
 notify_web_login_action() {
-  local title="$1" msg="$2"
-  echo "$title: $msg"
-
-  if auth_notify_pending; then
-    echo "Auth notification already pending; not queueing another."
-    return
-  fi
-
-  if [ ! -x "$WEB_LOGIN_HELPER" ] || ! command -v notify-send >/dev/null 2>&1; then
-    notify "$title" "$msg" critical
-    return
-  fi
-
-  {
-    local action
-    action="$(notify-send --urgency=critical --app-name="Proton Pass" --action="default=Run web login" --action="pat=Store PAT" --wait "$title" "$msg" 2>/dev/null)"
-    case "$action" in
-    default) "$WEB_LOGIN_HELPER" >/dev/null 2>&1 & ;;
-    pat) [ -x "$SECRET_UPDATE_HELPER" ] && "$SECRET_UPDATE_HELPER" pat >/dev/null 2>&1 & ;;
-    esac
-  } &
+  notify_auth_action web "$1" "$2" require-web-helper
 }
 
 is_agent_active() {
@@ -303,7 +291,7 @@ healthcheck() {
 
   if ! is_agent_active; then
     echo "SSH agent not responding, restarting..."
-    start_ssh_agent
+    start_ssh_agent "$notify_transient"
     return
   fi
 
@@ -348,40 +336,11 @@ terminate() {
   exit 0
 }
 
-run_resume_healthcheck() {
-  echo "System resumed, running health check in 5s..."
-  sleep 5
-  local now notify_transient=0
-  now=$(date +%s)
-
-  [ "$transient_login_failures" -gt 0 ] && notify_transient=1
-  healthcheck "$notify_transient"
-  local rc=$?
-  now=$(date +%s)
-  if [ "$rc" -eq 0 ]; then
-    transient_login_failures=0
-    last_check=$now
-  elif [ "$rc" -ge 2 ] && [ "$rc" -le 5 ]; then
-    last_check=$((now - HEALTHCHECK_INTERVAL + AUTH_FAILURE_RETRY_INTERVAL))
-  else
-    [ "$transient_login_failures" -eq 1 ] && notify "Proton Pass Warning" "Login failed; retrying in ${LOGIN_RETRY_INTERVAL}s." normal
-    transient_login_failures=$((transient_login_failures + 1))
-    last_check=$((now - HEALTHCHECK_INTERVAL + LOGIN_RETRY_INTERVAL))
-  fi
-  last_tick=$now
-}
-
-main() {
-  trap cleanup EXIT
-  trap terminate INT TERM
-
-  echo "Starting login verification..."
+record_login_result() {
+  local rc="$1" is_initial="${2:-0}"
   local now
   now=$(date +%s)
 
-  do_login 0
-  local rc=$?
-  now=$(date +%s)
   if [ "$rc" -eq 0 ]; then
     transient_login_failures=0
     last_check=$now
@@ -389,15 +348,38 @@ main() {
     echo "Authentication failed, retrying in ${AUTH_FAILURE_RETRY_INTERVAL}s..."
     last_check=$((now - HEALTHCHECK_INTERVAL + AUTH_FAILURE_RETRY_INTERVAL))
   else
-    echo "Initial login failed, retrying in ${LOGIN_RETRY_INTERVAL}s..."
-    transient_login_failures=$((transient_login_failures + 1))
-    notify "Proton Pass Warning" "Login failed; retrying in ${LOGIN_RETRY_INTERVAL}s." normal
+    if [ "$is_initial" -eq 1 ]; then
+      echo "Initial login failed, retrying in ${LOGIN_RETRY_INTERVAL}s..."
+      transient_login_failures=$((transient_login_failures + 1))
+      notify "Proton Pass Warning" "Login failed; retrying in ${LOGIN_RETRY_INTERVAL}s." normal
+    else
+      [ "$transient_login_failures" -eq 1 ] && notify "Proton Pass Warning" "Login failed; retrying in ${LOGIN_RETRY_INTERVAL}s." normal
+      transient_login_failures=$((transient_login_failures + 1))
+    fi
     last_check=$((now - HEALTHCHECK_INTERVAL + LOGIN_RETRY_INTERVAL))
   fi
   last_tick=$now
+}
+
+run_resume_healthcheck() {
+  echo "System resumed, running health check in 5s..."
+  sleep 5
+  local notify_transient=0
+
+  [ "$transient_login_failures" -gt 0 ] && notify_transient=1
+  healthcheck "$notify_transient"
+  record_login_result "$?" 0
+}
+
+main() {
+  trap cleanup EXIT
+  trap terminate INT TERM
+
+  echo "Starting login verification..."
+  do_login 0
+  record_login_result "$?" 1
 
   echo "Starting monitor loop (healthcheck every ${HEALTHCHECK_INTERVAL}s, plus resume events)..."
-  last_tick=$now
   start_resume_monitor
 
   while true; do
@@ -451,19 +433,7 @@ main() {
       [ "$transient_login_failures" -gt 0 ] && notify_transient=1
 
       healthcheck "$notify_transient"
-      local rc=$?
-      now=$(date +%s)
-      if [ "$rc" -eq 0 ]; then
-        transient_login_failures=0
-        last_check=$now
-      elif [ "$rc" -ge 2 ] && [ "$rc" -le 5 ]; then
-        echo "Authentication failed, retrying in ${AUTH_FAILURE_RETRY_INTERVAL}s..."
-        last_check=$((now - HEALTHCHECK_INTERVAL + AUTH_FAILURE_RETRY_INTERVAL))
-      else
-        [ "$transient_login_failures" -eq 1 ] && notify "Proton Pass Warning" "Login failed; retrying in ${LOGIN_RETRY_INTERVAL}s." normal
-        transient_login_failures=$((transient_login_failures + 1))
-        last_check=$((now - HEALTHCHECK_INTERVAL + LOGIN_RETRY_INTERVAL))
-      fi
+      record_login_result "$?" 0
     fi
 
     last_tick=$(date +%s)
