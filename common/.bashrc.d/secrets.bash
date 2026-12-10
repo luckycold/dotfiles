@@ -239,6 +239,203 @@ _secret_select_records() {
   _secret_select_records_fallback
 }
 
+# OpenCode Browse is local to hosts that have the CLI installed. The shared
+# registry template stays free of it; this sync adds or removes the server
+# after secret rendering. Prefer $HOME/.local/bin/browse, then browse on PATH.
+# Debian's xdg-utils alternative is also named browse and is not this CLI.
+_mcporter_browse_acceptable() {
+  local candidate="$1"
+  local resolved=""
+
+  [ -n "$candidate" ] && [ -f "$candidate" ] && [ -x "$candidate" ] || return 1
+
+  resolved="$candidate"
+  if command -v python3 >/dev/null 2>&1; then
+    resolved="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$candidate" 2>/dev/null || printf '%s\n' "$candidate")"
+  fi
+  case "$resolved" in
+    */xdg-open|xdg-open) return 1 ;;
+  esac
+  return 0
+}
+
+_mcporter_browse_bin() {
+  local candidate="$HOME/.local/bin/browse"
+
+  if _mcporter_browse_acceptable "$candidate"; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+
+  candidate="$(type -P browse 2>/dev/null || true)"
+  if _mcporter_browse_acceptable "$candidate"; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+
+  return 1
+}
+
+_mcporter_browse_fragment() {
+  local dotfiles_dir="${DOTFILES_DIR:-$HOME/dotfiles}"
+  local candidate
+
+  for candidate in \
+    "$HOME/.mcporter/browse.mcp.json" \
+    "$dotfiles_dir/common/.mcporter/browse.mcp.json"
+  do
+    if [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+# Print "added <path>", "removed", or "unchanged". Rewrites only the browse
+# server in an already rendered registry.
+_mcporter_sync_browse_server() {
+  local rendered="$1"
+  local fragment="$2"
+  local browse_bin=""
+
+  if [ ! -f "$rendered" ]; then
+    echo "mcporter registry is not rendered: $rendered" >&2
+    return 1
+  fi
+  if [ ! -f "$fragment" ]; then
+    echo "browse MCP fragment not found: $fragment" >&2
+    return 1
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "python3 is required to update the browse MCP server." >&2
+    return 1
+  fi
+
+  if ! browse_bin="$(_mcporter_browse_bin)"; then
+    browse_bin=""
+  fi
+
+  python3 - "$rendered" "$fragment" "$browse_bin" <<'PY'
+import json
+import os
+import sys
+import tempfile
+
+rendered, fragment, browse_bin = sys.argv[1], sys.argv[2], sys.argv[3]
+
+def fail(message):
+    sys.stderr.write(message + "\n")
+    sys.exit(1)
+
+try:
+    with open(rendered, encoding="utf-8") as handle:
+        config = json.load(handle)
+except (OSError, json.JSONDecodeError) as exc:
+    fail(f"cannot read mcporter registry {rendered}: {exc}")
+
+if not isinstance(config, dict) or not isinstance(config.get("mcpServers"), dict):
+    fail(f"mcporter registry has no mcpServers object: {rendered}")
+
+servers = config["mcpServers"]
+changed = False
+
+if browse_bin:
+    try:
+        with open(fragment, encoding="utf-8") as handle:
+            extra = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        fail(f"cannot read browse MCP fragment {fragment}: {exc}")
+    if not isinstance(extra, dict) or list(extra) != ["browse"] or not isinstance(extra["browse"], dict):
+        fail("browse MCP fragment must be an object whose only server is browse")
+    entry = dict(extra["browse"])
+    entry["command"] = browse_bin
+    if servers.get("browse") != entry:
+        servers["browse"] = entry
+        changed = True
+        action = f"added {browse_bin}"
+    else:
+        action = "unchanged"
+else:
+    if "browse" in servers:
+        del servers["browse"]
+        changed = True
+        action = "removed"
+    else:
+        action = "unchanged"
+
+if changed:
+    # Keep the rendered file's mtime. init-env-secrets treats a newer output
+    # as already rendered, so a browse-only rewrite must not hide a stale template.
+    original = os.stat(rendered)
+    directory = os.path.dirname(rendered) or "."
+    fd = None
+    temporary = ""
+    try:
+        fd, temporary = tempfile.mkstemp(prefix=".mcporter-browse-", dir=directory)
+        # mkstemp's mode is still filtered by umask. fchmod before any secret
+        # bytes are written, so the file is never group- or world-readable.
+        os.fchmod(fd, 0o600)
+        stream = os.fdopen(fd, "w", encoding="utf-8")
+        fd = None
+        with stream:
+            json.dump(config, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
+        os.replace(temporary, rendered)
+        temporary = ""
+        os.utime(rendered, ns=(original.st_atime_ns, original.st_mtime_ns))
+    except OSError as exc:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+        fail(f"cannot update mcporter registry {rendered}: {exc}")
+
+print(action)
+PY
+}
+
+_mcporter_apply_browse_server() {
+  local rendered="$HOME/.mcporter/mcporter.json"
+  local fragment=""
+  local status_line=""
+
+  if [ ! -f "$rendered" ]; then
+    return 0
+  fi
+
+  if ! fragment="$(_mcporter_browse_fragment)"; then
+    echo "browse MCP fragment not found." >&2
+    return 1
+  fi
+
+  if ! status_line="$(_mcporter_sync_browse_server "$rendered" "$fragment")"; then
+    return 1
+  fi
+
+  case "$status_line" in
+    "added "*)
+      echo "Added browse MCP server (${status_line#added })."
+      ;;
+    removed)
+      echo "Removed browse MCP server (browse is not installed)."
+      ;;
+    unchanged)
+      ;;
+    *)
+      echo "Unexpected browse MCP sync status." >&2
+      return 1
+      ;;
+  esac
+}
+
 init-env-secrets() {
   local force=0
   local list_only=0
@@ -367,6 +564,7 @@ init-env-secrets() {
 
   if ! command -v pass-cli >/dev/null 2>&1; then
     echo "pass-cli is required to inject secrets." >&2
+    _mcporter_apply_browse_server || echo "Failed: browse MCP server" >&2
     return 1
   fi
 
@@ -396,6 +594,11 @@ init-env-secrets() {
       ((failed+=1))
     fi
   done
+
+  if ! _mcporter_apply_browse_server; then
+    echo "Failed: browse MCP server" >&2
+    ((failed+=1))
+  fi
 
   echo "Secrets refresh complete: updated=$updated skipped=$skipped failed=$failed selected=${#matched_records[@]}"
   (( failed == 0 ))

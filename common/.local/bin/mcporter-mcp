@@ -14,4 +14,31 @@ if [ ! -f "$config" ]; then
   exit 78
 fi
 
+# browse is rendered only on hosts where the CLI is installed. Include it
+# whenever that registry entry exists, even if MCPORTER_SERVERS replaced the
+# default set. A missing python3 leaves the requested set unchanged.
+case ",${servers}," in
+  *,browse,*) ;;
+  *)
+    if python3 -c '
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        config = json.load(handle)
+except (OSError, ValueError):
+    sys.exit(1)
+servers = config.get("mcpServers") if isinstance(config, dict) else None
+sys.exit(0 if isinstance(servers, dict) and "browse" in servers else 1)
+' "$config" >/dev/null 2>&1; then
+      if [ -n "$servers" ]; then
+        servers="${servers},browse"
+      else
+        servers="browse"
+      fi
+    fi
+    ;;
+esac
+
 exec mcporter --config "$config" serve --stdio --servers "$servers"
