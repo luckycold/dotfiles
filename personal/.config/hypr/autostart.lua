@@ -5,13 +5,18 @@ hl.env("QS_DISABLE_CRASH_HANDLER", "1")
 -- Extra autostart processes.
 local home = os.getenv("HOME") or ""
 
+-- Wrap a command in a shell wait loop before executing it.
+local function with_wait(command, wait_for)
+  return "sh -c '" .. (wait_for .. "\nexec " .. command):gsub("'", "'\\''") .. "'"
+end
+
 -- Launch quietly on workspace 9. Exec rules only touch the windows this launch
 -- opens, so later windows (e.g. Betterbird compose) still open where you are.
 -- `wait_for` is an optional shell condition loop that runs before the launch.
 local function launch_on_start_quiet(command, wait_for)
   local cmd = o.launch(command)
   if wait_for then
-    cmd = "sh -c '" .. (wait_for .. "; exec " .. cmd):gsub("'", "'\\''") .. "'"
+    cmd = with_wait(cmd, wait_for)
   end
   hl.on("hyprland.start", function()
     hl.exec_cmd(cmd, { workspace = "9 silent", no_initial_focus = true })
@@ -28,8 +33,22 @@ local wait_for_proton_bridge = [[for _ in $(seq 120); do
   sleep 1
 done]]
 
-o.launch_on_start("omarchy-launch-webapp https://teams.cloud.microsoft")
-o.launch_on_start("brave-origin")
+-- Teams shares Brave Origin's browser process. If Teams starts first with
+-- --app=..., Chromium skips restoring the previous browser session and ignores
+-- --restore-last-session on the subsequent brave-origin handoff. Wait for Brave
+-- Origin to claim its singleton socket and map a window first, and skip
+-- launching Teams if session restore already reopened it.
+local wait_for_brave_origin = [[for _ in $(seq 60); do
+  [ -S "$HOME/.config/BraveSoftware/Brave-Origin/SingletonSocket" ] &&
+    hyprctl clients -j 2>/dev/null | jq -e 'any(.[]; .class == "brave-origin")' >/dev/null &&
+    break
+  sleep 0.5
+done
+sleep 0.5
+hyprctl clients -j 2>/dev/null | jq -e 'any(.[]; (.class // "") | startswith("brave-teams.cloud.microsoft__"))' >/dev/null && exit 0]]
+
+o.launch_on_start("brave-origin --restore-last-session")
+o.exec_on_start(with_wait(o.launch("omarchy-launch-webapp https://teams.cloud.microsoft"), wait_for_brave_origin))
 launch_on_start_quiet(home .. "/AppImages/oneleet.appimage --password-store=gnome-libsecret")
 launch_on_start_quiet("betterbird", wait_for_proton_bridge)
 o.launch_on_start("beeper")
