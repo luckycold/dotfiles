@@ -321,6 +321,7 @@ _mcporter_sync_browse_server() {
 import json
 import os
 import sys
+import tempfile
 
 rendered, fragment, browse_bin = sys.argv[1], sys.argv[2], sys.argv[3]
 
@@ -365,16 +366,36 @@ else:
         action = "unchanged"
 
 if changed:
-    temporary = rendered + ".browse-tmp"
+    # Keep the rendered file's mtime. init-env-secrets treats a newer output
+    # as already rendered, so a browse-only rewrite must not hide a stale template.
+    original = os.stat(rendered)
+    directory = os.path.dirname(rendered) or "."
+    fd = None
+    temporary = ""
     try:
-        with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump(config, handle, indent=2, ensure_ascii=False)
-            handle.write("\n")
-        os.chmod(temporary, 0o600)
+        fd, temporary = tempfile.mkstemp(prefix=".mcporter-browse-", dir=directory)
+        # mkstemp's mode is still filtered by umask. fchmod before any secret
+        # bytes are written, so the file is never group- or world-readable.
+        os.fchmod(fd, 0o600)
+        stream = os.fdopen(fd, "w", encoding="utf-8")
+        fd = None
+        with stream:
+            json.dump(config, stream, indent=2, ensure_ascii=False)
+            stream.write("\n")
         os.replace(temporary, rendered)
+        temporary = ""
+        os.utime(rendered, ns=(original.st_atime_ns, original.st_mtime_ns))
     except OSError as exc:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
         fail(f"cannot update mcporter registry {rendered}: {exc}")
 
 print(action)

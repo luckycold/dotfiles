@@ -190,12 +190,19 @@ else
   fail "second sync was not idempotent: $again"
 fi
 
+touch -d '2020-01-01 00:00:00' "$registry"
+stamped=$(stat -c %Y "$registry")
 rm -f "$HOME/.local/bin/browse"
 added="$(HOME="$HOME" PATH="$work/path-bin:$tools_bin" sync_browse)"
 if [ "$added" = "added $work/path-bin/browse" ] && assert_browse "$work/path-bin/browse"; then
   pass "browse on PATH is used when ~/.local/bin/browse is absent"
 else
   fail "PATH browse was not selected: $added"
+fi
+if [ "$(stat -c %Y "$registry")" = "$stamped" ]; then
+  pass "browse sync keeps the registry timestamp used for secret freshness"
+else
+  fail "browse sync refreshed the registry timestamp"
 fi
 
 # A non-executable file in ~/.local/bin does not count as installed.
