@@ -1,0 +1,14 @@
+name: test-git-safe-directory
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  git-safe-directory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Simulate dubious ownership and a single secret refresh
+        run: bash .github/scripts/test-git-safe-directory.sh
