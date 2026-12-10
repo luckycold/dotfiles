@@ -2,10 +2,11 @@
 
 hl.monitor({
   output = "desc:AOC Q27G3XMN 1APRBUA000024",
-  mode = "2560x1440@143.91",
+  mode = "2560x1440@120.00",
   position = "-640x0",
   scale = 1.33333,
   vrr = 0,
+  bitdepth = 10,
   sdr_min_luminance = 0.2,
   sdr_max_luminance = 80,
 })
