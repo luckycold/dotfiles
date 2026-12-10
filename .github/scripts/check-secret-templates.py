@@ -80,7 +80,7 @@ def main() -> int:
     parser.add_argument(
         "repo",
         nargs="?",
-        default=str(Path(__file__).resolve().parent.parent),
+        default=str(Path(__file__).resolve().parent.parent.parent),
         help="Path to the dotfiles git repository (default: repo root)",
     )
     args = parser.parse_args()
