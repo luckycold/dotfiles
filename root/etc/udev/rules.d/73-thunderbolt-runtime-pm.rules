@@ -1,0 +1,5 @@
+# Prevent 100ms D3cold/D3hot runtime-PM cycling on the Goshen Ridge TB4 dock
+# bridge (8086:0b26) and Titan Ridge TB3 USB controller (8086:15f0), which
+# otherwise causes an infinite ACPI GPE 0x10 wakeup loop across both USB4 ports.
+ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x0b26", ATTR{power/control}="on"
+ACTION=="add|change", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x15f0", ATTR{power/control}="on"
