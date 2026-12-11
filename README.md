@@ -435,8 +435,8 @@ The remaining Omarchy-specific pieces are:
 - `root/etc/mkinitcpio.conf.d/zz-clevis.conf` and `root/etc/mkinitcpio.conf.d/clevis_tpm2.conf` - Clevis TPM auto-unlock for the Omarchy initramfs (see [Clevis TPM auto-unlock (Secure Boot)](#clevis-tpm-auto-unlock-secure-boot))
 - `personal/.local/bin/tpm-reseal-here` - reseals a Clevis TPM2 slot for the boot setup the laptop is in right now
 - `root/etc/cmdline.d/amdgpu-panel-refresh.conf` - `amdgpu.dcdebugmask=0x410` for the Framework internal panel, in the systemd-boot command-line drop-in format
-- `root/etc/sddm.conf.d/zz-where-is-my-sddm.conf` and `root/usr/share/sddm/themes/where_is_my_sddm_theme/theme.conf.user` - SDDM theme selection, no autologin, and the matching black-and-white login colors
-- `bootstrap/sddm-gnome-keyring/` - root-owned SDDM PAM config that unlocks the GNOME keyring on login
+- `root/etc/sddm.conf.d/zz-where-is-my-sddm.conf` and `root/usr/share/sddm/themes/where_is_my_sddm_theme/theme.conf.user` - SDDM theme selection, no autologin, and the matching black-and-white login colors (see [Login screen (SDDM)](#login-screen-sddm))
+- `bootstrap/sddm-gnome-keyring/` - root-owned SDDM PAM config that unlocks the GNOME keyring on login (see [Login screen (SDDM)](#login-screen-sddm))
 - `bootstrap/philosophia-audio/` - host-specific user-session bootstrap for disabling WirePlumber's headphone-removal media pause behavior on `philosophia`
 
 Apply the personal Omarchy profile like this:
@@ -451,6 +451,24 @@ sudo ./bootstrap/sddm-gnome-keyring/apply.sh
 ```
 
 `agent-tts` and Kokoro units are intentionally not part of this repo anymore.
+
+### Login screen (SDDM)
+
+As of 2026-12-10 5:57 PM CT, `philosophia` uses SDDM with the `where_is_my_sddm_theme` theme. `sddm.service` is enabled and `greetd.service` is disabled. Omarchy migration `1795834060` switched the machine to greetd and its splash greeter on Dec 8, so a future Omarchy update can do that again.
+
+The GNOME keyring unlocks at login through `pam_gnome_keyring` in `/etc/pam.d/sddm`. Autologin stays off via `zz-where-is-my-sddm.conf`.
+
+Tracked files:
+
+- `root/etc/sddm.conf.d/zz-where-is-my-sddm.conf` - selects `where_is_my_sddm_theme` and leaves the `[Autologin]` user and session empty. Applied with `sudo stow -t / root`.
+- `root/usr/share/sddm/themes/where_is_my_sddm_theme/theme.conf.user` - black-and-white theme overlay for `where_is_my_sddm_theme`. Applied with the same root stow.
+- `bootstrap/sddm-gnome-keyring/etc/pam.d/sddm` - PAM stack that includes `pam_gnome_keyring`. `sudo ./bootstrap/sddm-gnome-keyring/apply.sh` installs it as a real root-owned `/etc/pam.d/sddm`.
+
+To restore SDDM after an Omarchy change:
+
+```bash
+sudo systemctl enable --force sddm.service && sudo systemctl disable greetd.service
+```
 
 ### Clevis TPM auto-unlock (Secure Boot)
 
