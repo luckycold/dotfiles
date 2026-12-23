@@ -70,3 +70,34 @@ hl.config({
 -- Find its class with: hyprctl clients
 -- o.transparent_window("my-app")
 -- o.transparent_window("my-app", "0.9 0.85") -- Custom active/inactive opacity.
+
+-- Don't dim a window while it is fullscreen. Unfocused windows that are not
+-- fullscreen still dim, including when the pointer moves to another screen.
+o.window({ tag = "fullscreen-no-dim" }, { no_dim = true })
+
+local function sync_fullscreen_no_dim(window)
+  if not window then
+    return
+  end
+  -- 2 is fullscreen. 1 is maximized, which should still dim when unfocused.
+  if (window.fullscreen or 0) == 2 then
+    hl.dispatch(hl.dsp.window.tag({ tag = "+fullscreen-no-dim", window = window }))
+  else
+    hl.dispatch(hl.dsp.window.tag({ tag = "-fullscreen-no-dim", window = window }))
+  end
+end
+
+local function sync_all_fullscreen_no_dim()
+  for _, window in ipairs(hl.get_windows()) do
+    sync_fullscreen_no_dim(window)
+  end
+end
+
+hl.on("window.fullscreen", function(window)
+  hl.timer(function()
+    sync_fullscreen_no_dim(window)
+  end, { type = "oneshot", timeout = 1 })
+end)
+
+hl.on("config.reloaded", sync_all_fullscreen_no_dim)
+hl.on("hyprland.start", sync_all_fullscreen_no_dim)
