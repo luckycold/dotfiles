@@ -2,8 +2,7 @@
 -- crashed PAM child from relaunching itself as a second shell instance.
 hl.env("QS_DISABLE_CRASH_HANDLER", "1")
 
--- Extra autostart processes.
-local home = os.getenv("HOME") or ""
+-- Oneleet handles login and Start minimized through its own desktop entry.
 
 -- Wrap a command in a shell wait loop before executing it.
 local function with_wait(command, wait_for)
@@ -49,7 +48,6 @@ hyprctl clients -j 2>/dev/null | jq -e 'any(.[]; (.class // "") | startswith("br
 
 o.launch_on_start("brave-origin --restore-last-session")
 o.exec_on_start(with_wait(o.launch("omarchy-launch-webapp https://teams.cloud.microsoft"), wait_for_brave_origin))
-launch_on_start_quiet(home .. "/AppImages/oneleet.appimage --password-store=gnome-libsecret")
 launch_on_start_quiet("betterbird", wait_for_proton_bridge)
 o.launch_on_start("beeper")
 -- T3 Code is an AppImage with no `t3code` on PATH; launch its desktop entry.

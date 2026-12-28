@@ -1,6 +1,6 @@
 -- BEGIN hyprmoncfg wake settings
 -- Shared with Omarchy while hyprmoncfg manages displays.
-hl.monitor({ output = "eDP-1", mode = "preferred", position = "1280x192", scale = 2 })
+hl.monitor({ output = "eDP-1", mode = "preferred", position = "1408x192", scale = 2 })
 -- END hyprmoncfg wake settings
 -- Scale, resolution and arrangement are set from the monitor panel in the top
 -- bar, as are refresh rate and rotation, and saved for each monitor in

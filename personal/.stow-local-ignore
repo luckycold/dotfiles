@@ -28,3 +28,6 @@ _darcs
 # common/Applications/k-notify is a relative symlink to this file, and
 # stowing this path would conflict with that link.
 ^/Applications/k-notify$
+
+# hyprmoncfg rewrites profiles on scale changes. Seed local copies once (README).
+^/\.config/hyprmoncfg$
