@@ -574,6 +574,45 @@ test_background_skills_keep_both_sources() {
   pass "t12: background refresh keeps both sources on a current stamp"
 }
 
+
+# Test 13: Omarchy aliases cd to zd, which treats "--" as a zoxide query and
+# prints an icon plus pwd. Library lookups must use builtin cd so interactive
+# shells can still find the split libraries.
+test_interactive_cd_alias_keeps_libraries() {
+  local home_dir="$tmp_root/t13/home" output
+  mkdir -p "$home_dir/.bashrc.d" "$home_dir/.local/share"
+  ln -s "$repo_root/common/.bashrc.d/dotfiles_management.bash" "$home_dir/.bashrc.d/dotfiles_management.bash"
+  ln -s "$repo_root/common/.bashrc.d/secrets.bash" "$home_dir/.bashrc.d/secrets.bash"
+  ln -s "$repo_root/common/.local/share/dotfiles" "$home_dir/.local/share/dotfiles"
+  if ! output=$(HOME="$home_dir" DOTFILES_DIR="$repo_root" bash --noprofile --norc -ic '
+      zd() {
+        if [[ -d ${1-} ]]; then
+          builtin cd "$1" || return
+        else
+          printf "\\U000F17A9 "
+          pwd
+          return 1
+        fi
+      }
+      alias cd=zd
+      source "$HOME/.bashrc.d/dotfiles_management.bash"
+      source "$HOME/.bashrc.d/secrets.bash"
+      _dotfiles_load_update_lib || exit 11
+      _dotfiles_load_skills_lib || exit 12
+      _secret_load_lib || exit 13
+      declare -F update-dotfiles update-agent-skills init-env-secrets >/dev/null || exit 14
+      update-dotfiles --help >/dev/null || exit 15
+    ' 2>&1); then
+    fail "t13: interactive cd alias broke library lookup ($output)"
+    return
+  fi
+  if grep -q "No such file or directory" <<< "$output"; then
+    fail "t13: interactive cd alias printed a missing library error ($output)"
+    return
+  fi
+  pass "t13: interactive cd=zd alias still finds the split libraries"
+}
+
 test_wrapper_exposes_public_commands
 test_background_clean_auto_ff
 test_dirty_default_enter_ff_reapply
@@ -588,6 +627,7 @@ test_absent_extra_claude_profile_is_not_created
 test_new_extra_claude_profile_links_without_upstream_change
 
 test_background_skills_keep_both_sources
+test_interactive_cd_alias_keeps_libraries
 
 if [ "$failures" -ne 0 ]; then
   echo "Dotfiles update tests failed ($failures failure(s))." >&2

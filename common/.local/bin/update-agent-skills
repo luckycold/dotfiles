@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install or refresh portable agent skills through skills.sh.
 
-_dotfiles_exe_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+_dotfiles_exe_dir="$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 _dotfiles_share="$_dotfiles_exe_dir/../share/dotfiles"
 if [ ! -f "$_dotfiles_share/agent-skills.bash" ]; then
     _dotfiles_share="${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/share/dotfiles"

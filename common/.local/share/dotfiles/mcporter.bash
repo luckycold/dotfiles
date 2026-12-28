@@ -9,7 +9,7 @@ fi
 _DOTFILES_MCPORTER_LIB_LOADED=1
 
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
 
 # mcporter's `daemon migrate` repairs a real mode-0755 directory only.
 # Symlinks need this replacement; the command leaves them in place.

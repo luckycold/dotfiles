@@ -34,7 +34,7 @@ ensure_git_safe_directory() {
             ;;
     esac
 
-    if ! canon=$(cd -- "$repo" && pwd -P); then
+    if ! canon=$(builtin cd -- "$repo" && pwd -P); then
         printf '%s\n' "$err" >&2
         return 1
     fi

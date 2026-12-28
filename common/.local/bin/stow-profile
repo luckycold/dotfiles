@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Switch the active home-directory Stow profile.
 
-_dotfiles_exe_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+_dotfiles_exe_dir="$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 _dotfiles_share="$_dotfiles_exe_dir/../share/dotfiles"
 if [ ! -f "$_dotfiles_share/update.bash" ]; then
     _dotfiles_share="${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/share/dotfiles"
