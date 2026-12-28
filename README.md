@@ -405,10 +405,12 @@ Docked suspend still resumes with AMD USB4 display-tunnel failures (`DPIA AUX fa
 
 The older eGPU hibernation drop-ins remain useful if the docked-sleep guard is removed after a driver fix. A matching upstream Sandman change is proposed in [lgse/sandman#14](https://github.com/lgse/sandman/pull/14).
 
-The eGPU now connects to the laptop through its own Thunderbolt cable and drives the middle AOC directly; the left Dell uses the OWC Go Dock on a separate Thunderbolt connection. Hyprland uses both GPUs through Aquamarine's native discovery, which prioritizes the GPU with the built-in laptop panel. Keep the eGPU connected during the desktop session: losing it (undock, failed resume) can abort the compositor.
+The eGPU is offload-only. [`luckycold/omarchy.egpu`](https://github.com/luckycold/omarchy.egpu) owns `72-egpu-offload-only.rules` and installs it with `extras/install.sh` (staged at `/usr/local/share/egpu/72-egpu-offload-only.rules`, activated at the next boot by `egpu-offload-only-activate.service`). Hyprland never opens the eGPU, so unplugging it cannot abort the compositor. Apps use it through `egpu run`. Monitors cabled to the eGPU's own ports stay dark; cable them to the dock or a laptop expansion card.
 
-- `root/etc/udev/rules.d/60-drm-igpu.rules` - stable `/dev/dri/igpu` symlink for the iGPU (PCI `0000:c1:00.0`), because `cardN` numbers swap when the eGPU is attached and `AQ_DRM_DEVICES` splits on `:`, which rules out `/dev/dri/by-path` names.
-- `personal/.config/uwsm/env.d/30-aq-gpus` - unsets the former iGPU-only `AQ_DRM_DEVICES` restriction so monitors connected to the eGPU can work. Uses [Aquamarine's native GPU discovery](https://github.com/hyprwm/aquamarine/blob/v0.15.0/src/backend/drm/DRM.cpp); takes effect at the next login.
+- `root/etc/udev/rules.d/73-thunderbolt-runtime-pm.rules` - keeps runtime PM off on the Goshen Ridge dock bridge (`8086:0b26`) and Titan Ridge USB controller (`8086:15f0`).
+- `personal/.config/uwsm/env.d/30-aq-gpus` - leaves `AQ_DRM_DEVICES` unset so Aquamarine uses native GPU discovery. Takes effect at the next login.
+
+`60-drm-igpu.rules` is gone: nothing pins `AQ_DRM_DEVICES` to `/dev/dri/igpu` anymore. If that rule is still installed, remove `/etc/udev/rules.d/60-drm-igpu.rules`.
 
 Install or refresh them as real root-owned copies:
 
@@ -420,8 +422,8 @@ for kind in suspend suspend-then-hibernate hibernate hybrid-sleep; do
   sudo install -Dm 0644 "root/etc/systemd/system/systemd-$kind.service.d/20-thunderbolt-sleep-guard.conf" "/etc/systemd/system/systemd-$kind.service.d/20-thunderbolt-sleep-guard.conf"
 done
 sudo systemctl daemon-reload
-sudo install -Dm 0644 root/etc/udev/rules.d/60-drm-igpu.rules /etc/udev/rules.d/60-drm-igpu.rules
-sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=drm --action=change
+sudo install -Dm 0644 root/etc/udev/rules.d/73-thunderbolt-runtime-pm.rules /etc/udev/rules.d/73-thunderbolt-runtime-pm.rules
+sudo udevadm control --reload
 ```
 
 The remaining Omarchy-specific pieces are:
