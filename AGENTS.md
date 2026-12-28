@@ -23,7 +23,7 @@
   - reload affected shell/config session as needed.
 
 ## Bash execution
-- Some repo workflows rely on shell functions defined by Luke's dotfiles, such as `init-env-secrets`.
+- Some repo workflows rely on commands installed by Luke's dotfiles, such as `init-env-secrets` (`~/.local/bin/init-env-secrets`, also available as a thin interactive function).
 - Non-interactive tool shells will not have those functions loaded by default.
 - When an agent needs to run one of these functions, explicitly load Luke's shell environment first in that command invocation, then run the function.
 - Do not assume the function exists in the tool shell without loading the shell config.

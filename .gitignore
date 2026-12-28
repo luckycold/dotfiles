@@ -15,8 +15,17 @@ common/.local/bin/*
 !common/.local/bin/proton-pass-cli-autologin-monitor
 !common/.local/bin/praxis-dismiss-notifs
 !common/.local/bin/switch-to-tv
+!common/.local/bin/update-dotfiles
+!common/.local/bin/stow-profile
+!common/.local/bin/init-env-secrets
+!common/.local/bin/update-agent-skills
+!common/.local/bin/mcporter-sync
 common/.local/share/nvim
 common/.local/share
+!common/.local/share/
+common/.local/share/*
+!common/.local/share/dotfiles/
+!common/.local/share/dotfiles/**
 common/.local/state
 common/.config/opencode/assets
 common/.config/opencode/logs

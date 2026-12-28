@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Keep mcporter runtime state and the Browse registry entry in sync.
+
+_dotfiles_exe_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+_dotfiles_share="$_dotfiles_exe_dir/../share/dotfiles"
+if [ ! -f "$_dotfiles_share/mcporter.bash" ]; then
+    _dotfiles_share="${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/share/dotfiles"
+fi
+if [ ! -f "$_dotfiles_share/mcporter.bash" ]; then
+    _dotfiles_share="$HOME/.local/share/dotfiles"
+fi
+if [ ! -f "$_dotfiles_share/mcporter.bash" ]; then
+    echo "mcporter-sync: command library not found." >&2
+    exit 1
+fi
+
+# shellcheck disable=SC1091
+source "$_dotfiles_share/common.bash"
+# shellcheck disable=SC1091
+source "$_dotfiles_share/mcporter.bash"
+
+usage() {
+    printf '%s\n' "Usage: mcporter-sync <migrate|browse|apply-browse|sync-browse-server RENDERED FRAGMENT>"
+}
+
+command_name="${1-}"
+shift || true
+
+case "$command_name" in
+    migrate)
+        _dotfiles_migrate_mcporter_runtime
+        exit $?
+        ;;
+    browse|apply-browse)
+        _mcporter_apply_browse_server
+        exit $?
+        ;;
+    sync-browse-server)
+        if [ "$#" -ne 2 ]; then
+            usage >&2
+            exit 1
+        fi
+        _mcporter_sync_browse_server "$1" "$2"
+        exit $?
+        ;;
+    -h|--help|"")
+        usage
+        exit 0
+        ;;
+    *)
+        echo "Unknown command: $command_name" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

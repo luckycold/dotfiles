@@ -5,6 +5,7 @@ set -euo pipefail
 repo_root="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
 management="$repo_root/common/.bashrc.d/dotfiles_management.bash"
 secrets="$repo_root/common/.bashrc.d/secrets.bash"
+update_lib="$repo_root/common/.local/share/dotfiles/update.bash"
 
 work=$(mktemp -d)
 cleanup() {
@@ -214,8 +215,7 @@ export AGENT_SKILLS_AUTO_UPDATE=0
 export GIT_CONFIG_GLOBAL='$GIT_CONFIG_GLOBAL'
 export GIT_CONFIG_NOSYSTEM=1
 export XDG_CONFIG_HOME='$HOME/.config'
-source '$management'
-source '$secrets'
+source '$update_lib'
 init-env-secrets() {
   printf 'REFRESH\\n' >> '$count_file'
 }

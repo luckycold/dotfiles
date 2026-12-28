@@ -22,11 +22,10 @@ This is the canonical cross-agent guidance for Luke's environments. Project-spec
 
 At the start of each new run — once per session, not every turn — refresh installed portable skills before other work.
 
-Non-interactive shells do not load Luke's bash functions. In the same command:
+Non-interactive shells do not load Luke's bash functions. Run the standalone command:
 
 ```bash
-source "${DOTFILES_DIR:-$HOME/dotfiles}/common/.bashrc.d/dotfiles_management.bash"
-update-agent-skills
+"${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/bin/update-agent-skills"
 ```
 
 That runs the skills.sh (`skills`) CLI for `luckycold/agent-skills` and `t3dotgg/tstack`: `add <source> --skill '*' --global --yes`, for Codex, Claude Code, Cursor, OpenCode, and Gemini CLI. Real copies land in `~/.agents/skills/<skill>` and `~/.claude/skills/<skill>` links to them. Existing extra Claude profile directories (`~/.claude_*`) also receive those per-skill links under `skills/`. When nothing changed upstream it still repairs those local links, then prints one line if the install itself is current. `update-dotfiles --yes` runs it too. If this session already ran it, skip. It needs Node.js 22.20+ and npm, or mise (it also looks in `~/.local/share/agent-tools/bin`); if neither is available it says so, and you continue with the on-disk skills. After a refresh that changed files, re-read `~/.agents/AGENTS.md` and the skills this task needs. Do not edit installed `t3dotgg/tstack` copies; they are third-party and refresh from upstream.
@@ -43,7 +42,7 @@ That runs the skills.sh (`skills`) CLI for `luckycold/agent-skills` and `t3dotgg
 
 This agreement is stowed from the `common` package under `~/dotfiles` (or `$DOTFILES_DIR`). Portable skills are **not** in the dotfiles tree; they are installed from `luckycold/agent-skills` and `t3dotgg/tstack` into `~/.agents/skills` by `update-agent-skills`. If the CLI, prompt, notification, or git status shows that checkout is behind remote — including "Dotfiles Update Available", "Run update-dotfiles", or `behind N` — sync **before any other work**. Stale skills are worse than a delayed answer.
 
-1. Non-interactive shells do not load Luke's bash functions. In the same command, `source "${DOTFILES_DIR:-$HOME/dotfiles}/common/.bashrc.d/dotfiles_management.bash"`, then run `update-dotfiles --yes`.
+1. Non-interactive shells do not load Luke's bash functions. Run `"${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/bin/update-dotfiles" --yes`. Sourcing `common/.bashrc.d/dotfiles_management.bash` and then running `update-dotfiles --yes` still works.
 2. That fast-forwards the dotfiles checkout, restows `common` plus any already-linked persona (`personal` / `steamos` / `agent`), refreshes secret templates with `init-env-secrets --all` when allowed, and runs `update-agent-skills`.
 3. Re-read `~/.agents/AGENTS.md` and the skills this task needs.
 

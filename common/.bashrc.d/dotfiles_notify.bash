@@ -24,9 +24,10 @@ send_dotfiles_notification() {
   local summary="${1:-Dotfiles Update Available}"
   local body="${2:-Run 'update-dotfiles' to update your configuration}"
   local dotfiles_dir="${DOTFILES_DIR:-$HOME/dotfiles}"
-  local management_script="$dotfiles_dir/common/.bashrc.d/dotfiles_management.bash"
+  local updater="$HOME/.local/bin/update-dotfiles"
   local update_command
-  printf -v update_command 'source %q && update-dotfiles' "$management_script"
+  [ -x "$updater" ] || updater="$dotfiles_dir/common/.local/bin/update-dotfiles"
+  printf -v update_command '%q' "$updater"
 
   if _dotfiles_notify_daemon_running; then
     local action
@@ -63,7 +64,8 @@ send_dotfiles_dirty_notification() {
     body="$body ($files_preview)"
   fi
   local dotfiles_dir="${DOTFILES_DIR:-$HOME/dotfiles}"
-  local management_script="$dotfiles_dir/common/.bashrc.d/dotfiles_management.bash"
+  local updater="$HOME/.local/bin/update-dotfiles"
+  [ -x "$updater" ] || updater="$dotfiles_dir/common/.local/bin/update-dotfiles"
 
   if _dotfiles_notify_daemon_running; then
     local action
@@ -79,15 +81,13 @@ send_dotfiles_dirty_notification() {
     case "$action" in
       default|ff)
         (
-          # shellcheck disable=SC1090
-          source "$management_script" && _dotfiles_background_ff_dirty
+          "$updater" --background-ff-dirty
         ) </dev/null >/dev/null 2>&1 &
         disown 2>/dev/null || true
         ;;
       triage)
         (
-          # shellcheck disable=SC1090
-          source "$management_script" && _dotfiles_dispatch_triage_agent
+          "$updater" --triage
         ) </dev/null >/dev/null 2>&1 &
         disown 2>/dev/null || true
         ;;

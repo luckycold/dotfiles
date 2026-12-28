@@ -4,8 +4,8 @@
 set -euo pipefail
 
 repo_root="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
-management="$repo_root/common/.bashrc.d/dotfiles_management.bash"
-secrets="$repo_root/common/.bashrc.d/secrets.bash"
+management="$repo_root/common/.local/share/dotfiles/update.bash"
+secrets="$repo_root/common/.local/share/dotfiles/secrets.bash"
 fragment="$repo_root/common/.mcporter/browse.mcp.json"
 
 work=$(mktemp -d)

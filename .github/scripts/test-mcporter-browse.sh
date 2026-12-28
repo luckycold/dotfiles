@@ -3,7 +3,7 @@
 set -euo pipefail
 
 repo_root="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
-secrets="$repo_root/common/.bashrc.d/secrets.bash"
+secrets="$repo_root/common/.local/share/dotfiles/secrets.bash"
 fragment="$repo_root/common/.mcporter/browse.mcp.json"
 template="$repo_root/common/.mcporter/mcporter.template.json"
 wrapper="$repo_root/common/.local/bin/mcporter-mcp"

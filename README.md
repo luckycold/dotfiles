@@ -240,7 +240,7 @@ init-env-secrets --all
 For the scoped `agent` profile, skip bulk rendering. Verify the existing scoped
 Proton session with `pass-cli info`, set a short `PROTON_PASS_AGENT_REASON`, and
 render only an explicitly authorized selector with `init-env-secrets <selector>`.
-In non-interactive shells, load `common/.bashrc.d/secrets.bash` explicitly first.
+In non-interactive shells, run `~/.local/bin/init-env-secrets` or load `common/.bashrc.d/secrets.bash` explicitly first.
 The manual renderer is unchanged; do not use `--all` on scoped agent hosts.
 
 ## Repository layout
@@ -257,7 +257,7 @@ The repo is organised as Stow packages plus a few things Stow cannot manage clea
 
 ## Secret templates (`init-env-secrets`)
 
-Configs that embed secrets are committed as `*.template.*` files with `{{pass://...}}` placeholders and are rendered into their real counterparts locally. The renderer is the `init-env-secrets` shell function (defined in `common/.bashrc.d/secrets.bash`).
+Configs that embed secrets are committed as `*.template.*` files with `{{pass://...}}` placeholders and are rendered into their real counterparts locally. The renderer is `init-env-secrets` (`common/.local/bin/init-env-secrets`). Interactive shells also get a thin `init-env-secrets` function from `common/.bashrc.d/secrets.bash`.
 
 - A template named `foo.template.json` renders to `foo.json`; `bar.template` renders to `bar`.
 - `{{pass://...}}` placeholders are resolved with Proton Pass's `pass-cli` (not the unrelated `pass` command).
@@ -277,7 +277,7 @@ Currently templated secrets include the Zed AI config, the mem0 `environment.d` 
 
 ## Shell tooling
 
-`common/.bashrc.d/` is split into focused modules. The main user-facing commands:
+`common/.bashrc.d/` holds thin interactive wrappers. The command implementations live in `common/.local/bin/` and `common/.local/share/dotfiles/`. The main user-facing commands:
 
 - `update-dotfiles` - pull the repo, restow the profile, refresh allowed secrets, and reload units; a background check also notifies when the repo is behind. `update-dotfiles --yes` also runs `update-agent-skills`. Scoped agents skip bulk secret rendering. An interactive update offers secret refresh once, during the profile switch.
 - `stow-profile` - select `personal`, `steamos`, `agent`, or the manual `mac` package; restow and reload Hyprland/systemd. Secret refresh is offered only when bulk rendering is allowed, never for the scoped `agent` profile.
@@ -312,8 +312,10 @@ a `node@latest` it installs with mise. With neither Node.js nor mise it prints a
 hint and leaves the installed skills as they are:
 
 ```bash
-source "${DOTFILES_DIR:-$HOME/dotfiles}/common/.bashrc.d/dotfiles_management.bash"
-update-agent-skills
+"${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/bin/update-agent-skills"
+# or, after loading the interactive wrapper:
+# source "${DOTFILES_DIR:-$HOME/dotfiles}/common/.bashrc.d/dotfiles_management.bash"
+# update-agent-skills
 ```
 
 This setup writes only beneath `~/.local` and does not require Homebrew, a
@@ -324,7 +326,7 @@ system package manager, or changes to the immutable root filesystem.
 This repo carries a fair amount of agent/LLM configuration:
 
 - `common/.agents/AGENTS.md` - canonical cross-agent instructions and personal-skill routing. Codex, Claude, OpenCode, and Grok CLI (`common/.grok/AGENTS.md`) global instruction files resolve directly to it; Grok CLI also loads skills from `~/.claude/skills`. Cursor uses an always-on rule that loads it, `common/.cursor/rules/personal-skill-learning.mdc` (stowed to `~/.cursor/rules`). Cursor reads `.cursor/rules` per project, so that file applies only when `~` is the open workspace; for global coverage, paste a User Rule in Cursor's settings that points at `~/.agents/AGENTS.md`.
-- Luke-authored portable skills live only in [`luckycold/agent-skills`](https://github.com/luckycold/agent-skills), not a tracked dotfiles skills tree. `update-agent-skills` also installs Theo's [`t3dotgg/tstack`](https://github.com/t3dotgg/tstack) skills from upstream (`catch-up`, `leaving-pr-comments`, `babysit-pr`, `council`, `file-pr`, `full-send`, `full-stop`, `modernize`, `sol-loop`, `takeover`) with the same official [skills.sh](https://skills.sh/docs/cli) CLI: `skills add <source> --skill '*' --global --yes --agent codex --agent claude-code --agent cursor --agent opencode --agent gemini-cli`. That writes real copies to `~/.agents/skills/<skill>` (read by Codex, Cursor, OpenCode, and Gemini CLI), links `~/.claude/skills/<skill>` to them for Claude Code, mirrors the same per-skill links into any existing extra Claude profile directory (`~/.claude_*/skills/<skill>`), and records them in `~/.agents/.skill-lock.json`. The CLI version is pinned in `dotfiles_management.bash` (Renovate proposes bumps; `AGENT_SKILLS_CLI_VERSION` overrides it on one host), and it runs with telemetry off and no prompts. A skill slug shared by two configured sources, or already installed from a different lock source, is refused.
+- Luke-authored portable skills live only in [`luckycold/agent-skills`](https://github.com/luckycold/agent-skills), not a tracked dotfiles skills tree. `update-agent-skills` also installs Theo's [`t3dotgg/tstack`](https://github.com/t3dotgg/tstack) skills from upstream (`catch-up`, `leaving-pr-comments`, `babysit-pr`, `council`, `file-pr`, `full-send`, `full-stop`, `modernize`, `sol-loop`, `takeover`) with the same official [skills.sh](https://skills.sh/docs/cli) CLI: `skills add <source> --skill '*' --global --yes --agent codex --agent claude-code --agent cursor --agent opencode --agent gemini-cli`. That writes real copies to `~/.agents/skills/<skill>` (read by Codex, Cursor, OpenCode, and Gemini CLI), links `~/.claude/skills/<skill>` to them for Claude Code, mirrors the same per-skill links into any existing extra Claude profile directory (`~/.claude_*/skills/<skill>`), and records them in `~/.agents/.skill-lock.json`. The CLI version is pinned in `common/.local/share/dotfiles/agent-skills.bash` (Renovate proposes bumps; `AGENT_SKILLS_CLI_VERSION` overrides it on one host), and it runs with telemetry off and no prompts. A skill slug shared by two configured sources, or already installed from a different lock source, is refused.
 - A run first compares each source's upstream commit (`git ls-remote`) with the last sync in `~/.local/state/agent-skills/last-sync`. When nothing changed and every installed skill is still in place it prints one line and skips the network install; when GitHub cannot be reached it keeps the installed skills and exits 0. Extra Claude profile directories that already exist (`~/.claude_*`, for example `~/.claude_hydra`) still get per-skill links on that run, including a profile created after the last sync. `~/.claude_*/skills` stays a real directory: `synced/`, `.trash/`, and any non-symlink or foreign-target entry are left untouched, and retired shared-store links are removed. Missing `~/.claude_*` directories are never created. Otherwise it installs that exact commit (`<source>#<sha>`); skills deleted upstream are copied aside and removed with `skills remove`. The stamp is written only after a clean run, so anything left undone is retried. Entries from other sources (`cua-driver`, Claude's `synced/` and `.trash/`) stay untouched. Without Node.js it prints a hint and exits 69; `update-dotfiles --yes` and the startup job treat that as a warning, not a failure.
 - Hosts still on the old git-clone layout (`~/.local/share/agent-skills` with per-skill links) are migrated on the next run: the links and the clone move to `~/.local/state/agent-skills/replaced-<timestamp>/`, and nothing is deleted. If the install fails or is interrupted (the startup job's timeout), the links are put back and any partial copies move to `replaced-<timestamp>/partial/`. A clone whose origin is not `luckycold/agent-skills` is reported and left alone. A git checkout at `~/.agents`, or a `~/.agents` or `~/.claude` that Stow folded into a link to this checkout, is refused with the commands to fix it.
 - Automatic skills refresh runs in the locked background interactive-shell startup job by default, without delaying terminal startup. Set `AGENT_SKILLS_AUTO_UPDATE=0` to disable it. Automatic refresh has a 180-second timeout plus a 5-second kill grace and is skipped if neither `timeout` nor `gtimeout` is available. The manual `update-agent-skills` command does not use that timeout. `update-dotfiles --yes` runs the restow, secret refresh, and `update-agent-skills` from the file it just pulled (in a fresh `bash`), so a changed updater takes effect on the same run. A restow conflict or skills failure is reported with a nonzero exit but neither skips the other steps nor undoes the dotfiles update. There is no timer: refresh happens on interactive shell startup, on `update-dotfiles --yes`, or when an agent runs it at session start. Concurrent runs wait on a lock (`flock`, or a `mkdir` lock where `flock` is missing, as on macOS).
