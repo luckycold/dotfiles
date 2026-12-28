@@ -88,6 +88,9 @@ send_dirty_update_notification() {
 # OpenCode and Gemini CLI read directly, links ~/.claude/skills/<skill> to
 # ../../.agents/skills/<skill> for Claude Code, and records each skill in
 # ~/.agents/.skill-lock.json ($XDG_STATE_HOME/skills/ when that is set).
+# Existing extra Claude Code profile directories ($HOME/.claude_*) get the
+# same per-skill links under skills/; those profile directories are never
+# created here, and ~/.claude_*/skills itself is never replaced with a symlink.
 # Luke-authored skills stay in luckycold/agent-skills. t3dotgg/tstack stays
 # upstream: this repo never vendors or edits those SKILL.md files.
 # Entries from other sources (cua-driver, Claude's synced/ and .trash/) are not
@@ -491,6 +494,112 @@ _agent_skills_stamp_file() {
     printf '%s\n' "$(_agent_skills_state_dir)/last-sync"
 }
 
+# Existing extra Claude Code profile directories. Unmatched globs and files
+# such as ~/.claude.json are skipped; missing profiles are never created.
+_agent_skills_extra_claude_dirs() {
+    local profile
+    for profile in "$HOME"/.claude_*; do
+        [ -d "$profile" ] || continue
+        printf '%s\n' "$profile"
+    done
+}
+
+# Skill names currently in the shared store, plus any default Claude links
+# that still resolve to a real ~/.agents/skills/<skill> directory.
+_agent_skills_installed_names() {
+    local skill_dir name path
+    if [ -d "$HOME/.agents/skills" ] && [ ! -L "$HOME/.agents/skills" ]; then
+        for skill_dir in "$HOME/.agents/skills"/*/; do
+            [ -d "$skill_dir" ] || continue
+            name="${skill_dir%/}"
+            name="${name##*/}"
+            [ -L "$HOME/.agents/skills/$name" ] && continue
+            [ -f "$HOME/.agents/skills/$name/SKILL.md" ] || continue
+            printf '%s\n' "$name"
+        done
+    fi
+    if [ -d "$HOME/.claude/skills" ]; then
+        for path in "$HOME/.claude/skills"/*; do
+            [ -e "$path" ] || continue
+            name="${path##*/}"
+            [ -f "$HOME/.agents/skills/$name/SKILL.md" ] || continue
+            [ -L "$HOME/.agents/skills/$name" ] && continue
+            printf '%s\n' "$name"
+        done
+    fi
+}
+
+# Skill name when $1 is a compatibility symlink into the shared store.
+_agent_skills_shared_store_link_name() {
+    local link="$1" target name
+    [ -L "$link" ] || return 1
+    target=$(readlink "$link") || return 1
+    case "$target" in
+        ../../.agents/skills/*)
+            name="${target#../../.agents/skills/}"
+            ;;
+        "$HOME/.agents/skills/"*)
+            name="${target#"$HOME/.agents/skills/"}"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    name="${name%/}"
+    [ -n "$name" ] || return 1
+    case "$name" in
+        */* | . | ..) return 1 ;;
+    esac
+    printf '%s\n' "$name"
+}
+
+# Mirror per-skill compatibility links into existing $HOME/.claude_*/skills
+# directories. Leaves synced/, .trash/, and any non-symlink or foreign-target
+# entry untouched. Runs even when the upstream stamp is current so a newly
+# created profile is linked on the next update-agent-skills run.
+_agent_skills_sync_extra_claude_links() {
+    local profile skills_dir name dest want names linked=0 removed=0
+    names="$(_agent_skills_installed_names | sort -u)"
+
+    while IFS= read -r profile; do
+        [ -n "$profile" ] || continue
+        skills_dir="$profile/skills"
+        if [ -L "$skills_dir" ]; then
+            echo "update-agent-skills: skipping $skills_dir because it is a symlink." >&2
+            continue
+        fi
+        if [ -e "$skills_dir" ] && [ ! -d "$skills_dir" ]; then
+            echo "update-agent-skills: skipping $skills_dir because it is not a directory." >&2
+            continue
+        fi
+        mkdir -p "$skills_dir" || return 1
+
+        while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            dest="$skills_dir/$name"
+            want="../../.agents/skills/$name"
+            if [ -L "$dest" ] || [ -e "$dest" ]; then
+                continue
+            fi
+            ln -s -- "$want" "$dest" || return 1
+            linked=$((linked + 1))
+        done <<< "$names"
+
+        for dest in "$skills_dir"/* "$skills_dir"/.[!.]*; do
+            name="$(_agent_skills_shared_store_link_name "$dest")" || continue
+            if [ -f "$HOME/.agents/skills/$name/SKILL.md" ] && [ ! -L "$HOME/.agents/skills/$name" ]; then
+                continue
+            fi
+            unlink "$dest" || return 1
+            removed=$((removed + 1))
+        done
+    done <<< "$(_agent_skills_extra_claude_dirs)"
+
+    if [ "$linked" -gt 0 ] || [ "$removed" -gt 0 ]; then
+        echo "Mirrored agent skills into extra Claude profile directories ($linked linked, $removed retired)."
+    fi
+}
+
 # Head recorded for $1 in the "source<TAB>head" list $2.
 _agent_skills_head_for() {
     local want="$1" source head
@@ -505,7 +614,8 @@ _agent_skills_head_for() {
 # the same upstream commit for each source whose head is known in $1 (heads
 # are not compared when GitHub could not be reached), every skill it installed
 # still a real directory, and no links left from an older layout. Then no
-# network install is needed.
+# network install is needed. Extra $HOME/.claude_* skill links are repaired by
+# _agent_skills_sync_extra_claude_links even when this check succeeds.
 _agent_skills_current() {
     local heads="$1" stamp key value name source head want_cli
     local stamp_sources want_sources current_source=""
@@ -589,6 +699,9 @@ update-agent-skills() (
         echo "update-agent-skills: configured skill sources must be distinct ($(_agent_skills_source))." >&2
         exit 1
     fi
+
+    # Local extra-profile mirroring does not need Node or a new upstream commit.
+    _agent_skills_sync_extra_claude_links || exit 1
 
     heads="$(_agent_skills_remote_heads)"
     if _agent_skills_current "$heads"; then
@@ -676,6 +789,7 @@ update-agent-skills() (
     trap - TERM INT HUP
 
     _agent_skills_retire_old_clone "$backup_dir" || status=1
+    _agent_skills_sync_extra_claude_links || status=1
 
     # Stamp only a clean sync, so anything left undone is retried next run.
     if [ "$status" -eq 0 ]; then

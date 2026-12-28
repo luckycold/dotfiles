@@ -369,6 +369,172 @@ test_background_dirty_notifies_without_mutating() {
   pass "t7: background check warns via dirty notification when uncommitted changes exist"
 }
 
+# Install a current skills stamp in $1 so update-agent-skills can repair local
+# Claude profile links without Node or a network install.
+setup_current_agent_skills_home() {
+  local home_dir="$1"
+  local state_dir="$home_dir/state"
+  local cli_pin
+  cli_pin="$(awk '/^_AGENT_SKILLS_CLI_PIN=/ { print $1 }' "$management")"
+  cli_pin="${cli_pin#_AGENT_SKILLS_CLI_PIN=}"
+  cli_pin="${cli_pin%% *}"
+  mkdir -p \
+    "$home_dir/.agents/skills/example-skill" \
+    "$home_dir/.agents/skills/tstack-skill" \
+    "$home_dir/.claude/skills" \
+    "$state_dir/agent-skills" \
+    "$state_dir/skills"
+  printf 'name: example-skill\n' > "$home_dir/.agents/skills/example-skill/SKILL.md"
+  printf 'name: tstack-skill\n' > "$home_dir/.agents/skills/tstack-skill/SKILL.md"
+  ln -s ../../.agents/skills/example-skill "$home_dir/.claude/skills/example-skill"
+  ln -s ../../.agents/skills/tstack-skill "$home_dir/.claude/skills/tstack-skill"
+  printf '{}\n' > "$state_dir/skills/.skill-lock.json"
+  cat > "$state_dir/agent-skills/last-sync" <<EOF
+cli $cli_pin
+source test-personal-skills
+head
+skill example-skill
+source test-tstack-skills
+head
+skill tstack-skill
+EOF
+}
+
+run_update_agent_skills() {
+  local home_dir="$1"
+  HOME="$home_dir" \
+    XDG_STATE_HOME="$home_dir/state" \
+    AGENT_SKILLS_SOURCE=test-personal-skills \
+    AGENT_TSTACK_SOURCE=test-tstack-skills \
+    bash --noprofile --norc -c '
+      source "$1"
+      update-agent-skills
+    ' bash "$management"
+}
+
+# Test 8: Existing ~/.claude_hydra gets per-skill links and keeps synced/.
+test_extra_claude_profile_gets_skill_links() {
+  local home_dir="$tmp_root/t8/home"
+  local hydra_skills="$home_dir/.claude_hydra/skills"
+  mkdir -p "$home_dir" "$hydra_skills/synced" "$hydra_skills/.trash" \
+    "$hydra_skills/profile-local"
+  printf 'cloud\n' > "$hydra_skills/synced/keep.txt"
+  printf 'trashed\n' > "$hydra_skills/.trash/old.txt"
+  printf 'local\n' > "$hydra_skills/profile-local/SKILL.md"
+  ln -s /tmp/foreign-skill "$hydra_skills/foreign-skill"
+  setup_current_agent_skills_home "$home_dir"
+
+  if ! run_update_agent_skills "$home_dir" >/dev/null; then
+    fail "t8: update-agent-skills failed while linking ~/.claude_hydra"
+    return
+  fi
+  if [ -L "$hydra_skills" ] || [ ! -d "$hydra_skills" ]; then
+    fail "t8: ~/.claude_hydra/skills must stay a real directory"
+    return
+  fi
+  if [ ! -L "$hydra_skills/example-skill" ] ||
+    [ "$(readlink "$hydra_skills/example-skill")" != "../../.agents/skills/example-skill" ]; then
+    fail "t8: expected ~/.claude_hydra/skills/example-skill -> ../../.agents/skills/example-skill"
+    return
+  fi
+  if [ ! -L "$hydra_skills/tstack-skill" ] ||
+    [ "$(readlink "$hydra_skills/tstack-skill")" != "../../.agents/skills/tstack-skill" ]; then
+    fail "t8: expected ~/.claude_hydra/skills/tstack-skill -> ../../.agents/skills/tstack-skill"
+    return
+  fi
+  if [ ! -f "$hydra_skills/synced/keep.txt" ] || [ ! -f "$hydra_skills/.trash/old.txt" ]; then
+    fail "t8: synced/ and .trash/ were not preserved"
+    return
+  fi
+  if [ ! -f "$hydra_skills/profile-local/SKILL.md" ]; then
+    fail "t8: profile-local skill directory was replaced"
+    return
+  fi
+  if [ ! -L "$hydra_skills/foreign-skill" ] ||
+    [ "$(readlink "$hydra_skills/foreign-skill")" != "/tmp/foreign-skill" ]; then
+    fail "t8: foreign-target skill entry was not preserved"
+    return
+  fi
+  if ! run_update_agent_skills "$home_dir" >/dev/null; then
+    fail "t8: second update-agent-skills run was not idempotent"
+    return
+  fi
+  pass "t8: existing ~/.claude_hydra gets per-skill links and keeps synced/"
+}
+
+# Test 9: Retired shared-store links are removed from extra Claude profiles.
+test_extra_claude_profile_retires_stale_links() {
+  local home_dir="$tmp_root/t9/home"
+  local hydra_skills="$home_dir/.claude_hydra/skills"
+  mkdir -p "$home_dir" "$hydra_skills/synced"
+  setup_current_agent_skills_home "$home_dir"
+  ln -s ../../.agents/skills/retired-skill "$hydra_skills/retired-skill"
+  ln -s "$home_dir/.agents/skills/retired-abs" "$hydra_skills/retired-abs"
+  printf 'cloud\n' > "$hydra_skills/synced/keep.txt"
+
+  if ! run_update_agent_skills "$home_dir" >/dev/null; then
+    fail "t9: update-agent-skills failed while retiring extra-profile links"
+    return
+  fi
+  if [ -e "$hydra_skills/retired-skill" ] || [ -L "$hydra_skills/retired-skill" ]; then
+    fail "t9: stale relative link ~/.claude_hydra/skills/retired-skill was not removed"
+    return
+  fi
+  if [ -e "$hydra_skills/retired-abs" ] || [ -L "$hydra_skills/retired-abs" ]; then
+    fail "t9: stale absolute link ~/.claude_hydra/skills/retired-abs was not removed"
+    return
+  fi
+  if [ ! -L "$hydra_skills/example-skill" ]; then
+    fail "t9: current skill link was removed while retiring stale links"
+    return
+  fi
+  if [ ! -f "$hydra_skills/synced/keep.txt" ]; then
+    fail "t9: synced/ was not preserved while retiring stale links"
+    return
+  fi
+  pass "t9: extra Claude profile retires stale shared-store skill links"
+}
+
+# Test 10: Missing ~/.claude_hydra is not created.
+test_absent_extra_claude_profile_is_not_created() {
+  local home_dir="$tmp_root/t10/home"
+  mkdir -p "$home_dir"
+  setup_current_agent_skills_home "$home_dir"
+
+  if ! run_update_agent_skills "$home_dir" >/dev/null; then
+    fail "t10: update-agent-skills failed on a host without ~/.claude_hydra"
+    return
+  fi
+  if [ -e "$home_dir/.claude_hydra" ] || [ -L "$home_dir/.claude_hydra" ]; then
+    fail "t10: ~/.claude_hydra was created even though it was absent"
+    return
+  fi
+  pass "t10: update-agent-skills does not create ~/.claude_hydra when absent"
+}
+
+# Test 11: A newly created extra profile is linked even when the stamp is current.
+test_new_extra_claude_profile_links_without_upstream_change() {
+  local home_dir="$tmp_root/t11/home"
+  mkdir -p "$home_dir"
+  setup_current_agent_skills_home "$home_dir"
+
+  if ! run_update_agent_skills "$home_dir" >/dev/null; then
+    fail "t11: initial current update-agent-skills failed"
+    return
+  fi
+  mkdir -p "$home_dir/.claude_hydra/skills/synced"
+  if ! run_update_agent_skills "$home_dir" >/dev/null; then
+    fail "t11: update-agent-skills failed after creating ~/.claude_hydra"
+    return
+  fi
+  if [ ! -L "$home_dir/.claude_hydra/skills/example-skill" ] ||
+    [ "$(readlink "$home_dir/.claude_hydra/skills/example-skill")" != "../../.agents/skills/example-skill" ]; then
+    fail "t11: newly created ~/.claude_hydra was not linked on a current stamp"
+    return
+  fi
+  pass "t11: newly created ~/.claude_hydra is linked without an upstream commit"
+}
+
 test_background_clean_auto_ff
 test_dirty_default_enter_ff_reapply
 test_dirty_skip_option_c
@@ -376,6 +542,10 @@ test_conflict_uses_omarchy_default_agent
 test_non_omarchy_agent_picker
 test_dirty_triage_option_b
 test_background_dirty_notifies_without_mutating
+test_extra_claude_profile_gets_skill_links
+test_extra_claude_profile_retires_stale_links
+test_absent_extra_claude_profile_is_not_created
+test_new_extra_claude_profile_links_without_upstream_change
 
 if [ "$failures" -ne 0 ]; then
   echo "Dotfiles update tests failed ($failures failure(s))." >&2
