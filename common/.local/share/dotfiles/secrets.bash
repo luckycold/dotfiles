@@ -464,7 +464,11 @@ _secret_startup_refresh_job() {
   if ! ( set -o noclobber; : > "$lock_file" ) 2>/dev/null; then
     return 0
   fi
-  trap 'rm -f "$lock_file"' EXIT
+  # EXIT runs after the function's locals have gone out of scope.
+  local cleanup
+  printf -v cleanup 'rm -f -- %q' "$lock_file"
+  # shellcheck disable=SC2064 # Capture the quoted path while lock_file is in scope.
+  trap "$cleanup" EXIT
 
   _agent_skills_refresh_on_startup || true
 

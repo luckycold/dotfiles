@@ -613,6 +613,23 @@ test_interactive_cd_alias_keeps_libraries() {
   pass "t13: interactive cd=zd alias still finds the split libraries"
 }
 
+# A scoped shell returns early, but must still release the startup lock.
+test_startup_refresh_releases_lock() {
+  local runtime="$tmp_root/t14 runtime" lock
+  mkdir -p "$runtime"
+  lock="$runtime/dotfiles-startup-refresh.lock"
+  if ! XDG_RUNTIME_DIR="$runtime" AGENT_SKILLS_AUTO_UPDATE=0 DOTFILES_SCOPED_AGENT=1 \
+    bash --noprofile --norc -c '
+      source "$1" || exit 1
+      (_secret_startup_refresh_job && test -f "$2")
+    ' bash "$repo_root/common/.local/share/dotfiles/secrets.bash" "$lock" || [ -e "$lock" ]; then
+    fail "t14: startup refresh did not acquire and release its lock"
+    return
+  fi
+  pass "t14: startup refresh releases its lock after returning"
+}
+
+test_startup_refresh_releases_lock
 test_wrapper_exposes_public_commands
 test_background_clean_auto_ff
 test_dirty_default_enter_ff_reapply
