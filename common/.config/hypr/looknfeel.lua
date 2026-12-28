@@ -101,3 +101,20 @@ end)
 
 hl.on("config.reloaded", sync_all_fullscreen_no_dim)
 hl.on("hyprland.start", sync_all_fullscreen_no_dim)
+
+-- Position the OpenLogi XWayland popup in Hyprland's logical coordinates.
+hl.window_rule({
+  name = "openlogi-ring",
+  match = { class = "^openlogi-action-ring$" },
+  float = true,
+  move = { "(cursor_x-window_w/2)", "(cursor_y-window_h/2)" },
+  no_anim = true,
+  border_size = 0,
+  no_shadow = true,
+  no_blur = true,
+  no_dim = true,
+  allows_input = true,
+  -- Pinned windows receive pointer hits even for X11 notification popups.
+  pin = true,
+  ["hyprbars:no_bar"] = true,
+})

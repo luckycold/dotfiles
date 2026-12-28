@@ -452,6 +452,24 @@ sudo ./bootstrap/sddm-gnome-keyring/apply.sh
 
 `agent-tts` and Kokoro units are intentionally not part of this repo anymore.
 
+### OpenLogi Actions Ring on Hyprland
+
+Tested with OpenLogi 0.9.0 and an MX Master 4 on mixed-scale displays. The native Wayland overlay hit a `wp_viewport` error and used a full CPU core. The `common` package carries two fixes that work together.
+
+- [The systemd user override](common/.config/systemd/user/openlogi-agent.service.d/overlay-xwayland.conf) runs the agent and overlay through XWayland.
+- [The Hyprland rule](common/.config/hypr/looknfeel.lua) floats the transparent ring at the pointer. Keep both `pin = true` and `allows_input = true` so hover and clicks reach the popup.
+
+After installing `openlogi-bin` and stowing `common`, apply the settings with the following commands.
+
+```sh
+systemctl --user daemon-reload
+systemctl --user restart openlogi-agent.service
+hyprctl reload
+hyprctl configerrors
+```
+
+In OpenLogi, bind the haptic panel click to **Actions Ring**. Device bindings stay local in `~/.config/openlogi/config.toml` because it contains device identifiers. Click the panel without moving the mouse, verify that icons highlight on hover, then click the center to dismiss the ring.
+
 ### Login screen (SDDM)
 
 As of 2026-12-10 5:57 PM CT, `philosophia` uses SDDM with the `where_is_my_sddm_theme` theme. `sddm.service` is enabled and `greetd.service` is disabled. Omarchy migration `1795834060` switched the machine to greetd and its splash greeter on Dec 8, so a future Omarchy update can do that again.
