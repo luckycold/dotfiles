@@ -6,7 +6,7 @@ if [ -n "${_DOTFILES_COMMON_LIB_LOADED-}" ]; then
     return 0 2>/dev/null || exit 0
 fi
 _DOTFILES_COMMON_LIB_LOADED=1
-_DOTFILES_SHARE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+_DOTFILES_SHARE_DIR="$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 _dotfiles_dir() {
     printf '%s\n' "${DOTFILES_DIR:-$HOME/dotfiles}"
@@ -23,7 +23,7 @@ _dotfiles_share_dir() {
         "$HOME/.local/share/dotfiles"
     do
         if [ -f "$candidate/common.bash" ]; then
-            (cd -- "$candidate" && pwd)
+            (builtin cd -- "$candidate" && pwd)
             return 0
         fi
     done
@@ -33,7 +33,7 @@ _dotfiles_share_dir() {
 _dotfiles_bin() {
     local name="$1" share candidate
     share="$(_dotfiles_share_dir)" || return 1
-    candidate="$(cd -- "$share/../../bin" && pwd)/$name"
+    candidate="$(builtin cd -- "$share/../../bin" && pwd)/$name"
     if [ -x "$candidate" ]; then
         printf '%s\n' "$candidate"
         return 0

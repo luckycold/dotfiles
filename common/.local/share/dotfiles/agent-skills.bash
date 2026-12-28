@@ -9,7 +9,7 @@ fi
 _DOTFILES_AGENT_SKILLS_LIB_LOADED=1
 
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
 
 # --- Portable agent skills (skills.sh) ---
 #

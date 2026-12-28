@@ -8,13 +8,13 @@ fi
 _DOTFILES_SECRETS_LIB_LOADED=1
 
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/git-safe-directory.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/git-safe-directory.bash"
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/mcporter.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/mcporter.bash"
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/agent-skills.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/agent-skills.bash"
 
 _secret_usage() {
   printf '%s\n' "Usage: init-env-secrets [options]"

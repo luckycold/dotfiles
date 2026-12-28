@@ -4,14 +4,14 @@
 
 _dotfiles_wrapper_share() {
     local here candidate
-    here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    here="$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     for candidate in \
         "$here/../.local/share/dotfiles" \
         "${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/share/dotfiles" \
         "$HOME/.local/share/dotfiles"
     do
         if [ -f "$candidate/common.bash" ]; then
-            (cd -- "$candidate" && pwd)
+            (builtin cd -- "$candidate" && pwd)
             return 0
         fi
     done

@@ -8,15 +8,15 @@ fi
 _DOTFILES_UPDATE_LIB_LOADED=1
 
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/common.bash"
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/git-safe-directory.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/git-safe-directory.bash"
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/mcporter.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/mcporter.bash"
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/agent-skills.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/agent-skills.bash"
 # shellcheck disable=SC1091
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/secrets.bash"
+source "$(builtin cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/secrets.bash"
 
 # Desktop notification helper (freedesktop.org spec)
 _can_send_desktop_notification() {
