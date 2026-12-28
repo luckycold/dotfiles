@@ -9,6 +9,8 @@
     "kagi-ken": {
       "command": "npx",
       "args": [
+        "--allow-git=root",
+        "--ignore-scripts",
         "-y",
         "czottmann/kagi-ken-mcp"
       ],
