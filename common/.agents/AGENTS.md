@@ -13,6 +13,8 @@ This is the canonical cross-agent guidance for Luke's environments. Project-spec
 
 - Do not push by default. Push only when Luke explicitly authorizes it for the current repository or task, or when this agreement or the active repository's instructions grant it.
 - Push permission is narrowly scoped. Never carry it from one repository, task, or prior conversation into another. A request to inspect, edit, implement, test, or commit is not by itself permission to push.
+- For an open PR or MR authored by Luke, automatically commit and push verified, task-related changes to its existing source branch when **either** the request is a draft **or** updating it will trigger no PR/MR automation. Verify the author, source repository, branch and draft status on the host before pushing.
+- For a ready PR/MR, check workflow triggers and relevant checks, pipelines and bots. An empty checks list alone does not establish that no automation will run. If automation would run or eligibility is uncertain, ask before pushing unless separately authorized. This grant covers only the matching source branch and never authorizes merging or rewriting history.
 - Standing grant for `luckycold/agent-skills` only: commit and push skill updates straight to `main`, without asking and without a pull request, as long as `python3 scripts/check-public-safety.py` (which includes the 200-line `SKILL.md` check) passes before each push. Report every changed skill and its pushed commit. Every other repository, including dotfiles, keeps its own rules.
 - Never merge a pull request Luke is reviewing; he merges his own PRs. Never force-push or rewrite published history unless Luke explicitly authorizes it.
 
