@@ -18,7 +18,7 @@
 
 ## Validation
 - GitHub Actions run these checks on pull requests and pushes to `main`. Run the matching script locally from the repo root:
-  - `check-shell`: `bash .github/scripts/check-shell.sh` (requires ShellCheck; also runs `test-mcporter-browse.sh` and `test-mcporter-runtime.sh`)
+  - `check-shell`: `bash .github/scripts/check-shell.sh` (requires ShellCheck; also enforces the `.bashrc.d` line-count budget and runs `test-mcporter-browse.sh` and `test-mcporter-runtime.sh`)
   - `check-stow`: `bash .github/scripts/check-stow.sh` (requires GNU Stow; also runs `test-mcporter-runtime.sh`)
   - `check-common-paths`: `python3 .github/scripts/check-common-paths.py`
   - `check-hyprmoncfg`: `python3 .github/scripts/check-hyprmoncfg.py`
