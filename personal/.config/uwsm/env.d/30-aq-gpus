@@ -1,4 +1,3 @@
-# Let Aquamarine discover both GPUs so the AOC connected to the eGPU works.
-# Native discovery prioritizes the GPU with the built-in laptop panel and
-# avoids unstable cardN paths. Keep the eGPU connected during the session.
+# Leave AQ_DRM_DEVICES unset so Aquamarine uses native GPU discovery.
+# luckycold/omarchy.egpu keeps the Thunderbolt eGPU off the compositor seat.
 unset AQ_DRM_DEVICES
