@@ -32,8 +32,9 @@ hl.config({
     initial_workspace_tracking = 1,
   },
   render = {
-    -- Auto-switch to HDR mode when a fullscreen app uses HDR.
-    cm_auto_hdr = 1,
+    -- Keep displays in SDR/8-bit when a window goes fullscreen (most panels
+    -- flicker and look washed out when auto-switched into 10-bit HDR).
+    cm_auto_hdr = 0,
   },
   xwayland = {
     -- Avoid nearest-neighbor filtering that can make scaled XWayland apps jagged.
