@@ -6,7 +6,7 @@
 - `agent` is for headless agent hosts; follow `agent/README.md` for scoped-secret and desktop-service exceptions.
 - Use dry runs before changes: `stow -n -t ~ common`.
 - `root/` is for system-level files (target `/`), not `$HOME`.
-- Luke-authored portable agent skills live only in `luckycold/agent-skills`. Third-party skills such as `t3dotgg/tstack` are installed from upstream by the same `update-agent-skills` flow. Do not track a skills tree in this repo. `update-agent-skills` installs configured sources into `~/.agents/skills` (and `~/.claude/skills` links) with the pinned skills.sh CLI; `update-dotfiles --yes` runs it. GNU Stow ignores `~/.agents/skills`.
+- Luke-authored portable agent skills live only in `luckycold/agent-skills`. Third-party skills such as `t3dotgg/tstack` are installed from upstream by the same `update-agent-skills` flow. Do not track a skills tree in this repo. `update-agent-skills` installs configured sources into `~/.agents/skills` (and `~/.claude/skills` links) with the pinned skills.sh CLI; existing extra Claude profile directories (`~/.claude_*`) also get per-skill links under `skills/`. `update-dotfiles --yes` runs it. GNU Stow ignores `~/.agents/skills`.
 - `~/.mcporter/mcporter.json` is the canonical MCP registry. Agent harnesses connect only through `~/.local/bin/mcporter-mcp`. Stow does not manage that rendered file or `~/.mcporter/daemon`; `update-dotfiles` replaces a daemon symlink into this checkout with an empty mode-0700 directory.
 
 ## Secret templates
@@ -31,7 +31,7 @@
 
 ## Personal skills
 - `common/.agents/AGENTS.md` is Luke's canonical cross-agent working agreement and personal-skill index; Stow exposes it as `~/.agents/AGENTS.md` and tool-specific global instruction files resolve to it.
-- Luke-authored personal Agent Skills are canonical in `luckycold/agent-skills` (`author: Luke`) and installed at `~/.agents/skills/` by `update-agent-skills`. The same command also installs `t3dotgg/tstack` from upstream into that store. Codex, Cursor, OpenCode, and Gemini CLI discover that directory natively. Claude receives required compatibility links under `~/.claude/skills/`.
+- Luke-authored personal Agent Skills are canonical in `luckycold/agent-skills` (`author: Luke`) and installed at `~/.agents/skills/` by `update-agent-skills`. The same command also installs `t3dotgg/tstack` from upstream into that store. Codex, Cursor, OpenCode, and Gemini CLI discover that directory natively. Claude receives required compatibility links under `~/.claude/skills/`, and any already-present extra Claude profile directory (`~/.claude_*`) receives the same per-skill links under `skills/`.
 - Do not invent a parallel skills tree in this repo. Add or edit Luke-authored skills in `luckycold/agent-skills`, not under `common/.agents/skills/`. Do not vendor or edit `t3dotgg/tstack` skill files here.
 - `common/.stow-local-ignore` excludes `.agents/skills` so Stow never owns the runtime copies.
 - After a personal skill produces a verified reusable correction or workflow, update its canonical package before the final response by following `personal-skill-maintenance`.
