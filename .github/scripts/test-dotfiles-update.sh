@@ -555,6 +555,25 @@ test_wrapper_exposes_public_commands() {
   pass "wrapper: sourcing the thin management module still provides update-dotfiles"
 }
 
+# Test 12: The timeout child must retain both unexported source overrides.
+test_background_skills_keep_both_sources() {
+  local home_dir="$tmp_root/t12/home" output
+  setup_current_agent_skills_home "$home_dir"
+  if ! output=$(HOME="$home_dir" XDG_STATE_HOME="$home_dir/state" \
+    AGENT_SKILLS_AUTO_UPDATE=1 bash --noprofile --norc -c '
+      source "$1"
+      source "$2"
+      AGENT_SKILLS_SOURCE=test-personal-skills
+      AGENT_TSTACK_SOURCE=test-tstack-skills
+      _dotfiles_auto_update_agent_skills
+    ' bash "$repo_root/common/.local/share/dotfiles/common.bash" "$skills_lib" 2>&1) ||
+    [[ "$output" != "Could not reach skill sources; keeping the installed agent skills." ]]; then
+    fail "t12: background refresh did not reuse both offline sources ($output)"
+    return
+  fi
+  pass "t12: background refresh keeps both sources on a current stamp"
+}
+
 test_wrapper_exposes_public_commands
 test_background_clean_auto_ff
 test_dirty_default_enter_ff_reapply
@@ -567,6 +586,8 @@ test_extra_claude_profile_gets_skill_links
 test_extra_claude_profile_retires_stale_links
 test_absent_extra_claude_profile_is_not_created
 test_new_extra_claude_profile_links_without_upstream_change
+
+test_background_skills_keep_both_sources
 
 if [ "$failures" -ne 0 ]; then
   echo "Dotfiles update tests failed ($failures failure(s))." >&2
