@@ -49,7 +49,7 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^common/\\.bashrc\\.d/dotfiles_management\\.bash$/"
+        "/^common/\\.local/share/dotfiles/agent-skills\\.bash$/"
       ],
       "matchStrings": [
         "_AGENT_SKILLS_CLI_PIN=(?<currentValue>\\S+) # renovate: datasource=npm depName=skills"

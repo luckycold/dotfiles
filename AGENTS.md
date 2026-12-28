@@ -18,7 +18,7 @@
 
 ## Validation
 - GitHub Actions run these checks on pull requests and pushes to `main`. Run the matching script locally from the repo root:
-  - `check-shell`: `bash .github/scripts/check-shell.sh` (requires ShellCheck; also runs `test-mcporter-browse.sh` and `test-mcporter-runtime.sh`)
+  - `check-shell`: `bash .github/scripts/check-shell.sh` (requires ShellCheck; also enforces the `.bashrc.d` line-count budget and runs `test-mcporter-browse.sh` and `test-mcporter-runtime.sh`)
   - `check-stow`: `bash .github/scripts/check-stow.sh` (requires GNU Stow; also runs `test-mcporter-runtime.sh`)
   - `check-common-paths`: `python3 .github/scripts/check-common-paths.py`
   - `check-hyprmoncfg`: `python3 .github/scripts/check-hyprmoncfg.py`
@@ -29,7 +29,7 @@
 - Also validate with Stow dry runs (`stow -n ...`) and reload the affected shell/config session as needed.
 
 ## Bash execution
-- Some repo workflows rely on shell functions defined by Luke's dotfiles, such as `init-env-secrets`.
+- Some repo workflows rely on commands installed by Luke's dotfiles, such as `init-env-secrets` (`~/.local/bin/init-env-secrets`, also available as a thin interactive function).
 - Non-interactive tool shells will not have those functions loaded by default.
 - When an agent needs to run one of these functions, explicitly load Luke's shell environment first in that command invocation, then run the function.
 - Do not assume the function exists in the tool shell without loading the shell config.

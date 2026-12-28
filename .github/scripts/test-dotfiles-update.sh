@@ -2,7 +2,9 @@
 set -euo pipefail
 
 repo_root="${1:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}"
-management="$repo_root/common/.bashrc.d/dotfiles_management.bash"
+management="$repo_root/common/.local/share/dotfiles/update.bash"
+skills_lib="$repo_root/common/.local/share/dotfiles/agent-skills.bash"
+management_wrapper="$repo_root/common/.bashrc.d/dotfiles_management.bash"
 
 tmp_root="$(mktemp -d)"
 cleanup() {
@@ -375,7 +377,7 @@ setup_current_agent_skills_home() {
   local home_dir="$1"
   local state_dir="$home_dir/state"
   local cli_pin
-  cli_pin="$(awk '/^_AGENT_SKILLS_CLI_PIN=/ { print $1 }' "$management")"
+  cli_pin="$(awk '/^_AGENT_SKILLS_CLI_PIN=/ { print $1 }' "$skills_lib")"
   cli_pin="${cli_pin#_AGENT_SKILLS_CLI_PIN=}"
   cli_pin="${cli_pin%% *}"
   mkdir -p \
@@ -408,8 +410,9 @@ run_update_agent_skills() {
     AGENT_TSTACK_SOURCE=test-tstack-skills \
     bash --noprofile --norc -c '
       source "$1"
+      source "$2"
       update-agent-skills
-    ' bash "$management"
+    ' bash "$repo_root/common/.local/share/dotfiles/common.bash" "$skills_lib"
 }
 
 # Test 8: Existing ~/.claude_hydra gets per-skill links and keeps synced/.
@@ -535,6 +538,24 @@ test_new_extra_claude_profile_links_without_upstream_change() {
   pass "t11: newly created ~/.claude_hydra is linked without an upstream commit"
 }
 
+# The interactive wrapper still exposes the public commands after sourcing.
+test_wrapper_exposes_public_commands() {
+  local out
+  out="$(
+    bash --noprofile --norc -c '
+      source "$1"
+      declare -F update-dotfiles stow-profile update-agent-skills ensure_git_safe_directory >/dev/null
+      update-dotfiles --help
+    ' bash "$management_wrapper"
+  )"
+  if ! grep -q "Usage: update-dotfiles" <<< "$out"; then
+    fail "wrapper: sourcing dotfiles_management.bash did not provide update-dotfiles"
+    return
+  fi
+  pass "wrapper: sourcing the thin management module still provides update-dotfiles"
+}
+
+test_wrapper_exposes_public_commands
 test_background_clean_auto_ff
 test_dirty_default_enter_ff_reapply
 test_dirty_skip_option_c

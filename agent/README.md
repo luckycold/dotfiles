@@ -53,7 +53,7 @@ neither `timeout` nor `gtimeout` is installed. `update-dotfiles --yes` also runs
 `update-agent-skills`, the explicit command, which has no automatic timeout.
 
 Agents connect over non-interactive SSH, so they should run
-`source ~/dotfiles/common/.bashrc.d/dotfiles_management.bash && update-dotfiles --yes`.
+`~/dotfiles/common/.local/bin/update-dotfiles --yes`, or `source ~/dotfiles/common/.bashrc.d/dotfiles_management.bash && update-dotfiles --yes`.
 Sourcing the file in a non-interactive shell no longer starts the background
 `git fetch`, and both fetches share a lock, so the old "cannot lock ref" race
 and the `_DOTFILES_CHECKED=1` workaround are gone. If git reports "dubious

@@ -85,6 +85,27 @@ for rel in "${shell_files[@]}"; do
   fi
 done
 
+# Interactive startup files must stay small, and sourced modules must not carry
+# a shebang. Command implementations live under common/.local/bin.
+bashrc_budget=250
+for bashrc_file in "$repo_root"/common/.bashrc.d/*.bash "$repo_root"/agent/.bashrc.d/*.bash; do
+  [ -f "$bashrc_file" ] || continue
+  rel="${bashrc_file#"$repo_root"/}"
+  line_count=$(wc -l < "$bashrc_file" | tr -d ' ')
+  if [ "$line_count" -gt "$bashrc_budget" ]; then
+    echo "ERROR: $rel: $line_count lines exceeds the ${bashrc_budget}-line interactive startup budget." >&2
+    status=1
+  fi
+  first_line=""
+  IFS= read -r first_line < "$bashrc_file" || true
+  case "$first_line" in
+    '#!'*)
+      echo "ERROR: $rel: sourced .bashrc.d files must not start with a shebang." >&2
+      status=1
+      ;;
+  esac
+done
+
 if [ "$status" -ne 0 ]; then
   exit 1
 fi

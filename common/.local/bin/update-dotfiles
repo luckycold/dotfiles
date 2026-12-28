@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Fast-forward the dotfiles checkout, restow, and refresh secrets/skills.
+
+_dotfiles_exe_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+_dotfiles_share="$_dotfiles_exe_dir/../share/dotfiles"
+if [ ! -f "$_dotfiles_share/update.bash" ]; then
+    _dotfiles_share="${DOTFILES_DIR:-$HOME/dotfiles}/common/.local/share/dotfiles"
+fi
+if [ ! -f "$_dotfiles_share/update.bash" ]; then
+    _dotfiles_share="$HOME/.local/share/dotfiles"
+fi
+if [ ! -f "$_dotfiles_share/update.bash" ]; then
+    echo "update-dotfiles: command library not found." >&2
+    exit 1
+fi
+
+# shellcheck disable=SC1091
+source "$_dotfiles_share/update.bash"
+update-dotfiles "$@"
+exit $?
