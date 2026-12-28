@@ -27,7 +27,7 @@ source "${DOTFILES_DIR:-$HOME/dotfiles}/common/.bashrc.d/dotfiles_management.bas
 update-agent-skills
 ```
 
-That runs the skills.sh (`skills`) CLI, `add luckycold/agent-skills --skill '*' --global --yes`, for Codex, Claude Code, Cursor, and OpenCode: real copies in `~/.agents/skills/<skill>` and `~/.claude/skills/<skill>` links to them. When nothing changed upstream it only checks the remote and prints one line. `update-dotfiles --yes` runs it too. If this session already ran it, skip. It needs Node.js 22.20+ and npm, or mise (it also looks in `~/.local/share/agent-tools/bin`); if neither is available it says so, and you continue with the on-disk skills. After a refresh that changed files, re-read `~/.agents/AGENTS.md` and the skills this task needs.
+That runs the skills.sh (`skills`) CLI for `luckycold/agent-skills` and `t3dotgg/tstack`: `add <source> --skill '*' --global --yes`, for Codex, Claude Code, Cursor, OpenCode, and Gemini CLI. Real copies land in `~/.agents/skills/<skill>` and `~/.claude/skills/<skill>` links to them. When nothing changed upstream it only checks the remotes and prints one line. `update-dotfiles --yes` runs it too. If this session already ran it, skip. It needs Node.js 22.20+ and npm, or mise (it also looks in `~/.local/share/agent-tools/bin`); if neither is available it says so, and you continue with the on-disk skills. After a refresh that changed files, re-read `~/.agents/AGENTS.md` and the skills this task needs. Do not edit installed `t3dotgg/tstack` copies; they are third-party and refresh from upstream.
 
 ## MCP aggregation
 
@@ -39,7 +39,7 @@ That runs the skills.sh (`skills`) CLI, `add luckycold/agent-skills --skill '*' 
 
 ## Dotfiles freshness
 
-This agreement is stowed from the `common` package under `~/dotfiles` (or `$DOTFILES_DIR`). Portable skills are **not** in the dotfiles tree; they are installed from `luckycold/agent-skills` into `~/.agents/skills` by `update-agent-skills`. If the CLI, prompt, notification, or git status shows that checkout is behind remote — including "Dotfiles Update Available", "Run update-dotfiles", or `behind N` — sync **before any other work**. Stale skills are worse than a delayed answer.
+This agreement is stowed from the `common` package under `~/dotfiles` (or `$DOTFILES_DIR`). Portable skills are **not** in the dotfiles tree; they are installed from `luckycold/agent-skills` and `t3dotgg/tstack` into `~/.agents/skills` by `update-agent-skills`. If the CLI, prompt, notification, or git status shows that checkout is behind remote — including "Dotfiles Update Available", "Run update-dotfiles", or `behind N` — sync **before any other work**. Stale skills are worse than a delayed answer.
 
 1. Non-interactive shells do not load Luke's bash functions. In the same command, `source "${DOTFILES_DIR:-$HOME/dotfiles}/common/.bashrc.d/dotfiles_management.bash"`, then run `update-dotfiles --yes`.
 2. That fast-forwards the dotfiles checkout, restows `common` plus any already-linked persona (`personal` / `steamos` / `agent`), refreshes secret templates with `init-env-secrets --all` when allowed, and runs `update-agent-skills`.
@@ -56,7 +56,7 @@ End a praxis session with `praxis-dismiss-notifs` (or `praxis-dismiss-notifs --c
 
 ## Personal skills
 
-Luke-authored skills are installed in `~/.agents/skills/` from `luckycold/agent-skills` and have `author: Luke` in `SKILL.md`. Load the relevant skill before acting on Luke's infrastructure, authentication, automation, or agent-maintenance work. They supplement project rules; they do not override a repository's explicit constraints. Use `personal-skill-maintenance` when creating, correcting, consolidating, or extending them.
+Luke-authored skills are installed in `~/.agents/skills/` from `luckycold/agent-skills` and have `author: Luke` in `SKILL.md`. The same store also holds upstream `t3dotgg/tstack` skills (`catch-up`, `leaving-pr-comments`, `babysit-pr`, `council`, `file-pr`, `full-send`, `full-stop`, `modernize`, `sol-loop`, `takeover`). Load the relevant skill before acting on Luke's infrastructure, authentication, automation, or agent-maintenance work. They supplement project rules; they do not override a repository's explicit constraints. Use `personal-skill-maintenance` when creating, correcting, consolidating, or extending Luke-authored skills. Never edit the installed tstack copies.
 
 ## Private context
 
