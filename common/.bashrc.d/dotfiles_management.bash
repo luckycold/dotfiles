@@ -79,17 +79,21 @@ send_dirty_update_notification() {
 
 # --- Portable agent skills (skills.sh) ---
 #
-# Luke's portable skills come only from luckycold/agent-skills, installed with
-# the official skills.sh CLI (https://skills.sh/docs/cli, source and flag
+# Portable skills come from two upstream GitHub sources, installed with the
+# official skills.sh CLI (https://skills.sh/docs/cli, source and flag
 # reference: https://github.com/vercel-labs/skills docs/commands.md):
 #   skills add luckycold/agent-skills --skill '*' --global --yes --agent ...
-# That writes real copies to ~/.agents/skills/<skill>, which Codex, Cursor and
-# OpenCode read directly, links ~/.claude/skills/<skill> to
+#   skills add t3dotgg/tstack --skill '*' --global --yes --agent ...
+# That writes real copies to ~/.agents/skills/<skill>, which Codex, Cursor,
+# OpenCode and Gemini CLI read directly, links ~/.claude/skills/<skill> to
 # ../../.agents/skills/<skill> for Claude Code, and records each skill in
 # ~/.agents/.skill-lock.json ($XDG_STATE_HOME/skills/ when that is set).
+# Luke-authored skills stay in luckycold/agent-skills. t3dotgg/tstack stays
+# upstream: this repo never vendors or edits those SKILL.md files.
 # Entries from other sources (cua-driver, Claude's synced/ and .trash/) are not
 # touched. Nothing is deleted: anything replaced moves to
 # ${XDG_STATE_HOME:-~/.local/state}/agent-skills/replaced-<timestamp>/.
+# A skill slug used by more than one configured source is refused.
 
 # Pinned skills.sh CLI. Renovate proposes bumps (renovate.json); set
 # AGENT_SKILLS_CLI_VERSION to try another version on one host.
@@ -97,6 +101,23 @@ _AGENT_SKILLS_CLI_PIN=1.7.4 # renovate: datasource=npm depName=skills
 
 _agent_skills_source() {
     printf '%s\n' "${AGENT_SKILLS_SOURCE:-luckycold/agent-skills}"
+}
+
+_agent_tstack_source() {
+    printf '%s\n' "${AGENT_TSTACK_SOURCE:-t3dotgg/tstack}"
+}
+
+# Configured skill sources, one GitHub owner/repo per line. Personal skills
+# first so a later source cannot silently replace a Luke-authored slug.
+_agent_skills_sources() {
+    _agent_skills_source
+    _agent_tstack_source
+}
+
+# Agents skills.sh should install for. Codex, Cursor, OpenCode and Gemini CLI
+# read ~/.agents/skills; Claude Code needs the ~/.claude/skills links.
+_agent_skills_cli_agents() {
+    printf '%s\n' codex claude-code cursor opencode gemini-cli
 }
 
 _agent_skills_state_dir() {
@@ -347,10 +368,11 @@ _agent_skills_take_lock() {
     return 1
 }
 
-# Upstream commit for the source, or nothing when it cannot be checked.
+# Upstream commit for $1 (default: the personal source), or nothing when it
+# cannot be checked.
 _agent_skills_remote_head() {
     local source repo_url
-    source="$(_agent_skills_source)"
+    source="${1:-$(_agent_skills_source)}"
     case "$source" in
         */*) repo_url="https://github.com/$source.git" ;;
         *) return 0 ;;
@@ -362,27 +384,147 @@ _agent_skills_remote_head() {
     fi
 }
 
-# Stamp of the last complete sync: source, upstream commit, CLI version, skills.
+# Print "source<TAB>head" for every configured source. head is empty when
+# GitHub cannot be reached for that source.
+_agent_skills_remote_heads() {
+    local source
+    while IFS= read -r source; do
+        [ -n "$source" ] || continue
+        printf '%s\t%s\n' "$source" "$(_agent_skills_remote_head "$source")"
+    done <<< "$(_agent_skills_sources)"
+}
+
+# Skill directory names in a GitHub source at optional commit $2.
+_agent_skills_source_skill_names() {
+    local source="$1" head="${2-}" tmp repo_url skill_dir
+    case "$source" in
+        */*) repo_url="https://github.com/$source.git" ;;
+        *) return 1 ;;
+    esac
+    tmp=$(mktemp -d) || return 1
+    if [ -n "$head" ]; then
+        if ! git clone --quiet --no-checkout "$repo_url" "$tmp/repo" ||
+            ! git -C "$tmp/repo" checkout --quiet "$head"; then
+            rm -rf "$tmp"
+            return 1
+        fi
+    elif ! git clone --quiet --depth 1 "$repo_url" "$tmp/repo"; then
+        rm -rf "$tmp"
+        return 1
+    fi
+    for skill_dir in "$tmp/repo/skills"/*/; do
+        [ -f "${skill_dir}SKILL.md" ] || continue
+        basename "$skill_dir"
+    done
+    rm -rf "$tmp"
+}
+
+# Fail when two configured sources share a skill slug, or when a configured
+# slug is already installed from a different lock source.
+_agent_skills_check_collisions() {
+    local heads="$1" source head name existing
+    local names_file lock_file source_names
+    names_file=$(mktemp) || return 1
+    lock_file="$(_agent_skills_lock_file)"
+
+    while IFS=$'\t' read -r source head; do
+        [ -n "$source" ] || continue
+        source_names=$(mktemp) || {
+            rm -f "$names_file"
+            return 1
+        }
+        if ! _agent_skills_source_skill_names "$source" "$head" >"$source_names"; then
+            echo "update-agent-skills: could not list skills in $source." >&2
+            rm -f "$names_file" "$source_names"
+            return 1
+        fi
+        while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            printf '%s\t%s\n' "$name" "$source"
+        done < "$source_names" >> "$names_file"
+        rm -f "$source_names"
+    done <<< "$heads"
+
+    if awk -F '\t' '
+        { if (seen[$1] && seen[$1] != $2) { print $1 "\t" seen[$1] "\t" $2; bad=1 } else seen[$1]=$2 }
+        END { exit bad+0 }
+    ' "$names_file" >"$names_file.dups"; then
+        :
+    else
+        echo "update-agent-skills: skill slug collision across configured sources:" >&2
+        while IFS=$'\t' read -r name existing source; do
+            echo "  $name is in both $existing and $source" >&2
+        done < "$names_file.dups"
+        rm -f "$names_file" "$names_file.dups"
+        return 1
+    fi
+    rm -f "$names_file.dups"
+
+    if [ -f "$lock_file" ] && command -v node >/dev/null 2>&1; then
+        # shellcheck disable=SC2016 # JavaScript template literals, not shell
+        if ! PATH="${_AGENT_SKILLS_NODE_PATH:-$PATH}" node -e '
+const fs = require("fs");
+const [lockPath, namesPath] = process.argv.slice(1);
+let locked = {};
+try { locked = JSON.parse(fs.readFileSync(lockPath, "utf8")).skills || {}; } catch {}
+const wanted = fs.readFileSync(namesPath, "utf8").trim().split("\n").filter(Boolean);
+let bad = false;
+for (const line of wanted) {
+  const [name, source] = line.split("\t");
+  const entry = locked[name];
+  if (entry && entry.source && entry.source !== source) {
+    console.error(`update-agent-skills: ${name} is already installed from ${entry.source}, not ${source}`);
+    bad = true;
+  }
+}
+process.exit(bad ? 1 : 0);' "$lock_file" "$names_file"; then
+            rm -f "$names_file"
+            return 1
+        fi
+    fi
+    rm -f "$names_file"
+}
+
+# Stamp of the last complete sync: CLI version, then each source, its
+# upstream commit, and the skills installed from it.
 _agent_skills_stamp_file() {
     printf '%s\n' "$(_agent_skills_state_dir)/last-sync"
 }
 
-# Succeeds when the last complete sync is still in place: same source and CLI,
-# the same upstream commit $1 (not compared when $1 is empty because GitHub
-# could not be reached), every skill it installed still a real directory, and
-# no links left from an older layout. Then no network install is needed.
+# Head recorded for $1 in the "source<TAB>head" list $2.
+_agent_skills_head_for() {
+    local want="$1" source head
+    while IFS=$'\t' read -r source head; do
+        [ "$source" = "$want" ] || continue
+        printf '%s\n' "$head"
+        return 0
+    done <<< "$2"
+}
+
+# Succeeds when the last complete sync is still in place: same sources and CLI,
+# the same upstream commit for each source whose head is known in $1 (heads
+# are not compared when GitHub could not be reached), every skill it installed
+# still a real directory, and no links left from an older layout. Then no
+# network install is needed.
 _agent_skills_current() {
-    local head="$1" stamp key value name
-    local want_source want_cli
+    local heads="$1" stamp key value name source head want_cli
+    local stamp_sources want_sources current_source=""
     stamp="$(_agent_skills_stamp_file)"
-    want_source="$(_agent_skills_source)"
     want_cli="${AGENT_SKILLS_CLI_VERSION:-$_AGENT_SKILLS_CLI_PIN}"
     [ -f "$stamp" ] && [ -f "$(_agent_skills_lock_file)" ] || return 1
     [ -z "$(_agent_skills_old_links)" ] || return 1
+    grep -q '^cli ' "$stamp" || return 1
+    grep -q '^skill ' "$stamp" || return 1
+    stamp_sources=$(awk '$1 == "source" { print $2 }' "$stamp" | sort)
+    want_sources=$(_agent_skills_sources | sort)
+    [ "$stamp_sources" = "$want_sources" ] || return 1
     while read -r key value; do
         case "$key" in
-            source) [ "$value" = "$want_source" ] || return 1 ;;
-            head) [ -z "$head" ] || [ "$value" = "$head" ] || return 1 ;;
+            source) current_source="$value" ;;
+            head)
+                head="$(_agent_skills_head_for "$current_source" "$heads")"
+                [ -z "$head" ] || [ "$value" = "$head" ] || return 1
+                ;;
             cli) [ "$value" = "$want_cli" ] || return 1 ;;
             skill)
                 name="$value"
@@ -393,12 +535,11 @@ _agent_skills_current() {
                 ;;
         esac
     done < "$stamp"
-    grep -q '^skill ' "$stamp"
 }
 
-# Read the CLI's --json result ($1) and lock file; print "installed <name>"
-# and "retired <name>" (locked for this source, no longer upstream). Fails if
-# any skill failed to install.
+# Read the CLI's --json result ($1) for source $2 and the lock file; print
+# "installed <name>" and "retired <name>" (locked for this source, no longer
+# upstream). Fails if any skill failed to install.
 _agent_skills_classify() {
     # shellcheck disable=SC2016 # JavaScript template literals, not shell
     PATH="$_AGENT_SKILLS_NODE_PATH" node -e '
@@ -417,19 +558,20 @@ try { locked = JSON.parse(fs.readFileSync(lockPath, "utf8")).skills || {}; } cat
 for (const n of [...installed].sort()) console.log(`installed ${n}`);
 for (const n of Object.keys(locked).sort())
   if (locked[n].source === source && !installed.has(n)) console.log(`retired ${n}`);
-process.exit(ok ? 0 : 1);' "$1" "$(_agent_skills_lock_file)" "$(_agent_skills_source)"
+process.exit(ok ? 0 : 1);' "$1" "$(_agent_skills_lock_file)" "$2"
 }
 
 # Exit status of update-agent-skills when Node.js is unavailable: a skipped
 # refresh (installed skills kept), which callers report without failing.
 _AGENT_SKILLS_NO_NODE=69
 
-# Install or refresh Luke's portable skills through skills.sh. Idempotent: a
-# run with nothing new upstream does one `git ls-remote` and prints one line.
+# Install or refresh portable skills through skills.sh. Idempotent: a run
+# with nothing new upstream checks each remote and prints one line.
 update-agent-skills() (
-    local source state_dir backup_dir head moved="" classes kind name status=0
-    local -a retired=()
-    source="$(_agent_skills_source)"
+    local source state_dir backup_dir heads moved="" classes kind name status=0
+    local head current_summary="" installed_total=0 reached=0
+    local -a retired=() agent_args=()
+    local agent
     state_dir="$(_agent_skills_state_dir)"
     backup_dir="$state_dir/replaced-$(date +%Y%m%d-%H%M%S)"
 
@@ -443,17 +585,37 @@ update-agent-skills() (
         "$HOME/.claude/skills" "dotfiles/common/.claude/skills" || exit 1
     _agent_skills_check_home || exit 1
 
-    head="$(_agent_skills_remote_head)"
-    if _agent_skills_current "$head"; then
-        if [ -n "$head" ]; then
-            echo "Agent skills are current ($source@${head:0:7})."
+    if [ "$(_agent_skills_source)" = "$(_agent_tstack_source)" ]; then
+        echo "update-agent-skills: configured skill sources must be distinct ($(_agent_skills_source))." >&2
+        exit 1
+    fi
+
+    heads="$(_agent_skills_remote_heads)"
+    if _agent_skills_current "$heads"; then
+        while IFS=$'\t' read -r source head; do
+            [ -n "$source" ] || continue
+            if [ -n "$head" ]; then
+                reached=1
+                current_summary="${current_summary:+$current_summary, }$source@${head:0:7}"
+            fi
+        done <<< "$heads"
+        if [ "$reached" -eq 1 ]; then
+            echo "Agent skills are current ($current_summary)."
         else
-            echo "Could not reach $source; keeping the installed agent skills."
+            echo "Could not reach skill sources; keeping the installed agent skills."
         fi
         exit 0
     fi
 
     _AGENT_SKILLS_NODE_PATH="$(_agent_skills_node_path)" || exit "$_AGENT_SKILLS_NO_NODE"
+
+    if ! _agent_skills_check_collisions "$heads"; then
+        exit 1
+    fi
+
+    for agent in $(_agent_skills_cli_agents); do
+        agent_args+=(--agent "$agent")
+    done
 
     # Put old links back if the install is interrupted; the startup job's
     # timeout sends TERM to the whole process group.
@@ -464,50 +626,65 @@ update-agent-skills() (
     }
     [ -n "$moved" ] && echo "Moved $(wc -l <<< "$moved") old skill links to $backup_dir"
 
-    # Install the commit just checked, so the stamp names what is on disk.
-    echo "Installing agent skills from $source${head:+@${head:0:7}} with skills.sh..."
-    if ! _run_agent_skills_cli add "$source${head:+#$head}" --skill '*' --global --yes --json \
-        --agent codex --agent claude-code --agent cursor --agent opencode \
-        >"$state_dir/last-add.json" 2>"$state_dir/last-add.log" ||
-        ! classes="$(_agent_skills_classify "$state_dir/last-add.json")"; then
-        echo "update-agent-skills: skills.sh install failed; see $state_dir/last-add.log" >&2
-        tail -n 5 "$state_dir/last-add.log" >&2
-        _agent_skills_restore_links "$backup_dir" "$moved"
-        exit 1
-    fi
+    : >"$state_dir/last-add.log"
+    {
+        printf 'cli %s\n' "${AGENT_SKILLS_CLI_VERSION:-$_AGENT_SKILLS_CLI_PIN}"
+    } >"$state_dir/last-sync.tmp"
+
+    while IFS=$'\t' read -r source head; do
+        [ -n "$source" ] || continue
+        retired=()
+        # Install the commit just checked, so the stamp names what is on disk.
+        echo "Installing agent skills from $source${head:+@${head:0:7}} with skills.sh..."
+        if ! _run_agent_skills_cli add "$source${head:+#$head}" --skill '*' --global --yes --json \
+            "${agent_args[@]}" \
+            >"$state_dir/last-add.json" 2>>"$state_dir/last-add.log" ||
+            ! classes="$(_agent_skills_classify "$state_dir/last-add.json" "$source")"; then
+            echo "update-agent-skills: skills.sh install failed for $source; see $state_dir/last-add.log" >&2
+            tail -n 5 "$state_dir/last-add.log" >&2
+            _agent_skills_restore_links "$backup_dir" "$moved"
+            rm -f "$state_dir/last-sync.tmp"
+            exit 1
+        fi
+
+        # Skills deleted upstream: keep a copy, then let skills.sh drop them from
+        # the lock file and the Claude links.
+        while read -r kind name; do
+            [ "$kind" = retired ] || continue
+            retired+=("$name")
+            if [ -d "$HOME/.agents/skills/$name" ] && [ ! -L "$HOME/.agents/skills/$name" ]; then
+                mkdir -p "$backup_dir/retired" && mv -- "$HOME/.agents/skills/$name" "$backup_dir/retired/" || status=1
+            fi
+        done <<< "$classes"
+        if [ "${#retired[@]}" -gt 0 ]; then
+            if _run_agent_skills_cli remove --global --yes "${retired[@]}" >>"$state_dir/last-add.log" 2>&1; then
+                echo "Retired skills no longer in $source: ${retired[*]} (copies in $backup_dir/retired)"
+            else
+                echo "update-agent-skills: could not retire ${retired[*]}; see $state_dir/last-add.log" >&2
+                status=1
+            fi
+        fi
+
+        {
+            printf 'source %s\nhead %s\n' "$source" "$head"
+            sed -n 's/^installed /skill /p' <<< "$classes"
+        } >>"$state_dir/last-sync.tmp"
+        installed_total=$((installed_total + $(grep -c '^installed ' <<< "$classes")))
+        echo "Installed $(grep -c '^installed ' <<< "$classes") agent skills from $source${head:+@${head:0:7}}."
+    done <<< "$heads"
+
     trap - TERM INT HUP
 
     _agent_skills_retire_old_clone "$backup_dir" || status=1
 
-    # Skills deleted upstream: keep a copy, then let skills.sh drop them from
-    # the lock file and the Claude links.
-    while read -r kind name; do
-        [ "$kind" = retired ] || continue
-        retired+=("$name")
-        if [ -d "$HOME/.agents/skills/$name" ] && [ ! -L "$HOME/.agents/skills/$name" ]; then
-            mkdir -p "$backup_dir/retired" && mv -- "$HOME/.agents/skills/$name" "$backup_dir/retired/" || status=1
-        fi
-    done <<< "$classes"
-    if [ "${#retired[@]}" -gt 0 ]; then
-        if _run_agent_skills_cli remove --global --yes "${retired[@]}" >>"$state_dir/last-add.log" 2>&1; then
-            echo "Retired skills no longer in $source: ${retired[*]} (copies in $backup_dir/retired)"
-        else
-            echo "update-agent-skills: could not retire ${retired[*]}; see $state_dir/last-add.log" >&2
-            status=1
-        fi
-    fi
-
     # Stamp only a clean sync, so anything left undone is retried next run.
     if [ "$status" -eq 0 ]; then
-        {
-            printf 'source %s\nhead %s\ncli %s\n' "$source" "$head" "${AGENT_SKILLS_CLI_VERSION:-$_AGENT_SKILLS_CLI_PIN}"
-            sed -n 's/^installed /skill /p' <<< "$classes"
-        } >"$state_dir/last-sync.tmp" && mv -f "$state_dir/last-sync.tmp" "$(_agent_skills_stamp_file)"
+        mv -f "$state_dir/last-sync.tmp" "$(_agent_skills_stamp_file)"
     else
-        rm -f "$(_agent_skills_stamp_file)"
+        rm -f "$state_dir/last-sync.tmp" "$(_agent_skills_stamp_file)"
     fi
 
-    echo "Installed $(grep -c '^installed ' <<< "$classes") agent skills from $source${head:+@${head:0:7}}."
+    echo "Installed $installed_total agent skills from $(_agent_skills_sources | paste -sd, -)."
     exit "$status"
 )
 
@@ -532,10 +709,10 @@ _dotfiles_auto_update_agent_skills() {
     mapfile -t skill_funcs < <(
         declare -F | awk '$3 ~ /^(_agent_skills_|_run_agent_skills_cli$|_remove_legacy_agent_skills_link$|update-agent-skills$)/ {print $3}'
     )
-    "$timeout_cmd" --kill-after=5s 120s env -u BASH_ENV bash --noprofile --norc -c \
+    "$timeout_cmd" --kill-after=5s 180s env -u BASH_ENV bash --noprofile --norc -c \
         "_AGENT_SKILLS_CLI_PIN=$_AGENT_SKILLS_CLI_PIN
 _AGENT_SKILLS_NO_NODE=$_AGENT_SKILLS_NO_NODE
-$(declare -p AGENT_SKILLS_CLI_VERSION AGENT_SKILLS_SOURCE DOTFILES_DIR 2>/dev/null)
+$(declare -p AGENT_SKILLS_CLI_VERSION AGENT_SKILLS_SOURCE AGENT_TSTACK_SOURCE DOTFILES_DIR 2>/dev/null)
 $(declare -f _dotfiles_dir "${skill_funcs[@]}")
 update-agent-skills"
 }
@@ -1456,7 +1633,7 @@ _dotfiles_post_update_from_disk() {
     env -u BASH_ENV DOTFILES_DIR="$(_dotfiles_dir)" \
         DOTFILES_SCOPED_AGENT="${DOTFILES_SCOPED_AGENT:-0}" \
         DOTFILES_ASSUME_YES=1 \
-        bash --noprofile --norc -c "$(declare -p AGENT_SKILLS_CLI_VERSION AGENT_SKILLS_SOURCE AGENT_SKILLS_AUTO_UPDATE 2>/dev/null)
+        bash --noprofile --norc -c "$(declare -p AGENT_SKILLS_CLI_VERSION AGENT_SKILLS_SOURCE AGENT_TSTACK_SOURCE AGENT_SKILLS_AUTO_UPDATE 2>/dev/null)
 "'source "$1" && _dotfiles_post_update_noninteractive' \
         bash "$(_dotfiles_dir)/common/.bashrc.d/dotfiles_management.bash"
 }

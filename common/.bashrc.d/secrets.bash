@@ -700,7 +700,7 @@ _startup_send_refresh_notification() {
 }
 
 _agent_skills_lock_state() {
-  local lock_file source_repo
+  local lock_file source_repos
 
   if declare -F _agent_skills_lock_file >/dev/null; then
     lock_file="$(_agent_skills_lock_file)"
@@ -710,10 +710,10 @@ _agent_skills_lock_state() {
     lock_file="$HOME/.agents/.skill-lock.json"
   fi
 
-  if declare -F _agent_skills_source >/dev/null; then
-    source_repo="$(_agent_skills_source)"
+  if declare -F _agent_skills_sources >/dev/null; then
+    source_repos="$(_agent_skills_sources)"
   else
-    source_repo="${AGENT_SKILLS_SOURCE:-luckycold/agent-skills}"
+    source_repos="${AGENT_SKILLS_SOURCE:-luckycold/agent-skills}"$'\n'"${AGENT_TSTACK_SOURCE:-t3dotgg/tstack}"
   fi
 
   [ -f "$lock_file" ] || return 0
@@ -722,16 +722,16 @@ _agent_skills_lock_state() {
   node -e '
     const fs = require("fs");
     const lock = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-    const sourceRepo = process.argv[2];
+    const sourceRepos = new Set(process.argv[2].split(/\n/).filter(Boolean));
     const skills = lock.skills || {};
 
     for (const name of Object.keys(skills).sort()) {
       const skill = skills[name];
-      if (skill.source === sourceRepo) {
+      if (sourceRepos.has(skill.source)) {
         process.stdout.write(name + "\t" + (skill.skillFolderHash || "") + "\n");
       }
     }
-  ' "$lock_file" "$source_repo"
+  ' "$lock_file" "$source_repos"
 }
 
 # Refresh portable agent skills as part of the same background startup job used
