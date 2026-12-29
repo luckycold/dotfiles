@@ -69,9 +69,13 @@ check_stow_combo() {
   mkdir -p \
     "$tmp_target/.agents/skills/example-skill" \
     "$tmp_target/.claude/skills/example-skill" \
+    "$tmp_target/.gemini/antigravity-cli" \
+    "$tmp_target/.gemini/config/skills/example-skill" \
     "$tmp_target/.grok"
   : > "$tmp_target/.agents/skills/example-skill/SKILL.md"
   : > "$tmp_target/.claude/skills/example-skill/SKILL.md"
+  : > "$tmp_target/.gemini/config/skills/example-skill/SKILL.md"
+  printf '{}\n' > "$tmp_target/.gemini/config/config.json"
 
   local output
   if ! output=$(stow -n --no-folding -d "$repo_root" -t "$tmp_target" "$@" 2>&1); then

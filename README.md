@@ -114,7 +114,7 @@ package for its other items, then hard-link the ignored plist separately:
 ```bash
 # Create directories that tools also write state into, so Stow links files
 # inside them instead of folding the whole directory into this checkout.
-mkdir -p ~/.agents ~/.claude ~/.grok
+mkdir -p ~/.agents ~/.claude ~/.gemini/config ~/.grok
 stow -t ~ common
 stow -t ~ mac
 ln ~/dotfiles/mac/Library/Preferences/com.googlecode.iterm2.plist ~/Library/Preferences/com.googlecode.iterm2.plist
@@ -159,7 +159,7 @@ then use GNU stow to create symlinks
 ```bash
 # Create directories that tools also write state into, so Stow links files
 # inside them instead of folding the whole directory into this checkout.
-mkdir -p ~/.agents ~/.claude ~/.grok
+mkdir -p ~/.agents ~/.claude ~/.gemini/config ~/.grok
 stow -t ~ common
 stow -t ~ personal
 
@@ -170,7 +170,7 @@ stow -t ~ personal
 For a headless agent host, use `common` plus `agent` instead:
 
 ```bash
-mkdir -p ~/.agents ~/.claude ~/.grok
+mkdir -p ~/.agents ~/.claude ~/.gemini/config ~/.grok
 stow -n -t ~ common agent
 stow -t ~ common agent
 ```
@@ -325,7 +325,7 @@ system package manager, or changes to the immutable root filesystem.
 
 This repo carries a fair amount of agent/LLM configuration:
 
-- `common/.agents/AGENTS.md` - canonical cross-agent instructions and personal-skill routing. Codex, Claude, OpenCode, and Grok CLI (`common/.grok/AGENTS.md`) global instruction files resolve directly to it; Grok CLI also loads skills from `~/.claude/skills`. Cursor uses an always-on rule that loads it, `common/.cursor/rules/personal-skill-learning.mdc` (stowed to `~/.cursor/rules`). Cursor reads `.cursor/rules` per project, so that file applies only when `~` is the open workspace; for global coverage, paste a User Rule in Cursor's settings that points at `~/.agents/AGENTS.md`.
+- `common/.agents/AGENTS.md` - canonical cross-agent instructions and personal-skill routing. Codex, Claude, OpenCode, Antigravity / Gemini CLI (`common/.gemini/GEMINI.md` and `common/.gemini/config/AGENTS.md`), and Grok CLI (`common/.grok/AGENTS.md`) global instruction files resolve directly to it; Antigravity deduplicates symlinks to the same rule file and loads `~/.agents/skills` via `common/.gemini/config/skills.json`, and Grok CLI also loads skills from `~/.claude/skills`. Cursor uses an always-on rule that loads it, `common/.cursor/rules/personal-skill-learning.mdc` (stowed to `~/.cursor/rules`). Cursor reads `.cursor/rules` per project, so that file applies only when `~` is the open workspace; for global coverage, paste a User Rule in Cursor's settings that points at `~/.agents/AGENTS.md`.
 - Luke-authored portable skills live only in [`luckycold/agent-skills`](https://github.com/luckycold/agent-skills), not a tracked dotfiles skills tree. `update-agent-skills` also installs Theo's [`t3dotgg/tstack`](https://github.com/t3dotgg/tstack) skills from upstream (`catch-up`, `leaving-pr-comments`, `babysit-pr`, `council`, `file-pr`, `full-send`, `full-stop`, `modernize`, `sol-loop`, `takeover`) with the same official [skills.sh](https://skills.sh/docs/cli) CLI: `skills add <source> --skill '*' --global --yes --agent codex --agent claude-code --agent cursor --agent opencode --agent gemini-cli`. That writes real copies to `~/.agents/skills/<skill>` (read by Codex, Cursor, OpenCode, and Gemini CLI), links `~/.claude/skills/<skill>` to them for Claude Code, mirrors the same per-skill links into any existing extra Claude profile directory (`~/.claude_*/skills/<skill>`), and records them in `~/.agents/.skill-lock.json`. The CLI version is pinned in `common/.local/share/dotfiles/agent-skills.bash` (Renovate proposes bumps; `AGENT_SKILLS_CLI_VERSION` overrides it on one host), and it runs with telemetry off and no prompts. A skill slug shared by two configured sources, or already installed from a different lock source, is refused.
 - A run first compares each source's upstream commit (`git ls-remote`) with the last sync in `~/.local/state/agent-skills/last-sync`. When nothing changed and every installed skill is still in place it prints one line and skips the network install; when GitHub cannot be reached it keeps the installed skills and exits 0. Extra Claude profile directories that already exist (`~/.claude_*`, for example `~/.claude_hydra`) still get per-skill links on that run, including a profile created after the last sync. `~/.claude_*/skills` stays a real directory: `synced/`, `.trash/`, and any non-symlink or foreign-target entry are left untouched, and retired shared-store links are removed. Missing `~/.claude_*` directories are never created. Otherwise it installs that exact commit (`<source>#<sha>`); skills deleted upstream are copied aside and removed with `skills remove`. The stamp is written only after a clean run, so anything left undone is retried. Entries from other sources (`cua-driver`, Claude's `synced/` and `.trash/`) stay untouched. Without Node.js it prints a hint and exits 69; `update-dotfiles --yes` and the startup job treat that as a warning, not a failure.
 - Hosts still on the old git-clone layout (`~/.local/share/agent-skills` with per-skill links) are migrated on the next run: the links and the clone move to `~/.local/state/agent-skills/replaced-<timestamp>/`, and nothing is deleted. If the install fails or is interrupted (the startup job's timeout), the links are put back and any partial copies move to `replaced-<timestamp>/partial/`. A clone whose origin is not `luckycold/agent-skills` is reported and left alone. A git checkout at `~/.agents`, or a `~/.agents` or `~/.claude` that Stow folded into a link to this checkout, is refused with the commands to fix it.
@@ -446,7 +446,7 @@ The remaining Omarchy-specific pieces are:
 Apply the personal Omarchy profile like this:
 
 ```bash
-mkdir -p ~/.agents ~/.claude ~/.grok
+mkdir -p ~/.agents ~/.claude ~/.gemini/config ~/.grok
 stow -t ~ common
 stow -t ~ personal
 sudo stow -t / root

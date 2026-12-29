@@ -18,6 +18,14 @@ This is the canonical cross-agent guidance for Luke's environments. Project-spec
 - Standing grant for `luckycold/agent-skills` only: commit and push skill updates straight to `main`, without asking and without a pull request, as long as `python3 scripts/check-public-safety.py` (which includes the 200-line `SKILL.md` check) passes before each push. Report every changed skill and its pushed commit. Every other repository, including dotfiles, keeps its own rules.
 - Never merge a pull request Luke is reviewing; he merges his own PRs. Never force-push or rewrite published history unless Luke explicitly authorizes it.
 
+## Visual proof in PRs
+
+- Every change gets visual proof so Luke can review it without reading code: screenshots by default, or a short video when motion, gestures, audio interaction, or timing matters, with before/after comparisons where useful.
+- Visual proof is mandatory before opening or merging a PR, including when running `tstack` workflows such as `full-send` or `full-stop` (which only treat screenshots as optional). Do not edit `tstack` skills; this global rule supplements them.
+- Embed the proof in the PR description (never commit PR-only captures to the repository). For work without a PR, share the proof in the T3 thread or chat and list absolute file paths in the final report.
+- Use mock data, check captures for secrets or private details before uploading, and shut down emulators and temporary sessions when done.
+- Follow the `visual-pr-proof` personal skill for PR layout, platform capture commands, compression limits, and `gh --attach` / Origin upload steps.
+
 ## Skill freshness
 
 At the start of each new run — once per session, not every turn — refresh installed portable skills before other work.
