@@ -609,11 +609,12 @@ _dotfiles_background_fetch_and_notify() {
 
 
 # Live state directories that the repo adds a few files to (for example
-# ~/.grok/AGENTS.md) while tools write their own state there (skills.sh into
-# ~/.agents, Claude Code into ~/.claude, mcporter into ~/.mcporter). Create
-# them first, so a folding `stow -R` links only the files and never turns the
-# whole directory into a link into the checkout.
-_dotfiles_live_state_dirs=(.agents .claude .grok .mcporter)
+# ~/.grok/AGENTS.md or ~/.gemini/config/AGENTS.md) while tools write their own
+# state there (skills.sh into ~/.agents, Claude Code into ~/.claude,
+# Antigravity/Gemini into ~/.gemini, mcporter into ~/.mcporter). Create them
+# first, so a folding `stow -R` links only the files and never turns the whole
+# directory into a link into the checkout.
+_dotfiles_live_state_dirs=(.agents .claude .gemini .gemini/config .grok .mcporter)
 
 _dotfiles_restow_active() {
     local dotfiles_dir persona dir
