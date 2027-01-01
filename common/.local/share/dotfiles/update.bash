@@ -669,6 +669,27 @@ _dotfiles_update_agent_skills_noninteractive() {
     esac
 }
 
+# Codex and Claude Code configs remain host-local. Merge only the settings
+# that disable cross-session memory.
+_dotfiles_disable_agent_memory() {
+    local script
+    script="$(_dotfiles_dir)/common/.local/bin/disable-agent-memory"
+    if [ ! -f "$script" ]; then
+        script="$(_dotfiles_bin disable-agent-memory 2>/dev/null)" || {
+            echo "Warning: disable-agent-memory not found; agent memory settings were not applied." >&2
+            return 1
+        }
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "Warning: python3 not found; run disable-agent-memory after installing it." >&2
+        return 1
+    fi
+    if ! python3 "$script"; then
+        echo "Warning: could not disable agent memory in every profile; run disable-agent-memory --check." >&2
+        return 1
+    fi
+}
+
 # Steps after a fast-forward: restow, secrets, skills. A restow conflict is
 # reported but does not skip the other steps.
 _dotfiles_post_update_noninteractive() {
@@ -677,6 +698,7 @@ _dotfiles_post_update_noninteractive() {
         echo "Warning: restow failed; resolve the conflicts above, then run update-dotfiles --yes again." >&2
         status=1
     fi
+    _dotfiles_disable_agent_memory || status=1
     (cd "$(_dotfiles_dir)" && _dotfiles_refresh_secrets_noninteractive)
     _dotfiles_update_agent_skills_noninteractive || status=1
     return "$status"
@@ -963,7 +985,10 @@ _switch_dotfiles_profile() {
     fi
   fi
 
+  local memory_status=0
+  _dotfiles_disable_agent_memory || memory_status=1
   echo "Profile switch complete."
+  return "$memory_status"
 }
 
 _list_dotfiles_profiles() {

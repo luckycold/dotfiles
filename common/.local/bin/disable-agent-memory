@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Merge memory-disabling settings into host-local Codex and Claude Code configs."""
+import argparse
+import copy
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover
+    try:
+        import tomli as tomllib  # type: ignore
+    except ImportError:
+        print("disable-agent-memory: Python 3.11+ (tomllib) is required", file=sys.stderr)
+        sys.exit(69)
+
+CODEX = {"features": {"memories": False}, "memories": {"generate_memories": False, "use_memories": False}}
+
+
+def expand(value):
+    if value == "~":
+        return Path.home()
+    if value.startswith("~/"):
+        return Path.home() / value[2:]
+    p = Path(value)
+    if not p.is_absolute():
+        raise ValueError("configured home is not an absolute path")
+    return p
+
+
+def discover():
+    h = Path.home()
+    targets = {("codex", h / ".codex"), ("claude", h / ".claude")}
+    for kind, env in (("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")):
+        if os.environ.get(env):
+            targets.add((kind, expand(os.environ[env])))
+    for p in h.iterdir():
+        if not p.is_dir():
+            continue
+        if re.fullmatch(r"\.codex[-_].+", p.name):
+            targets.add(("codex", p))
+        elif re.fullmatch(r"\.claude[-_].+", p.name):
+            targets.add(("claude", p))
+
+    t3 = expand(os.environ["T3CODE_HOME"]) if os.environ.get("T3CODE_HOME") else h / ".t3"
+    settings = t3 / "userdata" / "settings.json"
+    if settings.is_file():
+        data = json.loads(settings.read_text())
+        instances = data.get("providerInstances") or {}
+        entries = list(instances.items())
+        entries += [(k, v) for k, v in (data.get("providers") or {}).items()]
+        for name, v in entries:
+            if not isinstance(v, dict):
+                continue
+            driver = str(v.get("driver") or name).lower()
+            if "codex" in driver:
+                kind = "codex"
+            elif "claude" in driver:
+                kind = "claude"
+            else:
+                continue
+            wanted = "CODEX_HOME" if kind == "codex" else "CLAUDE_CONFIG_DIR"
+            for container in (v, v.get("config") or {}):
+                if not isinstance(container, dict):
+                    continue
+                for key in ("homePath", "shadowHomePath", "configDir"):
+                    value = container.get(key)
+                    if isinstance(value, str) and value:
+                        targets.add((kind, expand(value)))
+                for envkey in ("env", "environment", "environmentVariables", "envVars"):
+                    env = container.get(envkey)
+                    if isinstance(env, dict) and isinstance(env.get(wanted), str) and env[wanted]:
+                        targets.add((kind, expand(env[wanted])))
+                    elif isinstance(env, list):
+                        for item in env:
+                            if isinstance(item, dict) and (item.get("name") or item.get("key")) == wanted:
+                                value = item.get("value")
+                                if isinstance(value, str) and value:
+                                    targets.add((kind, expand(value)))
+    unique = {}
+    for kind, home in sorted(targets, key=lambda x: (x[0], str(x[1]))):
+        f = home / ("config.toml" if kind == "codex" else "settings.json")
+        unique.setdefault((kind, str(f.resolve())), (kind, f))
+    return list(unique.values())
+
+
+def edit_codex(text):
+    original = tomllib.loads(text)
+    expected = copy.deepcopy(original)
+    for section, values in CODEX.items():
+        current = expected.setdefault(section, {})
+        if not isinstance(current, dict):
+            raise ValueError(f"{section} is not a table")
+        current.update(values)
+
+    # Profile-specific Codex settings can override the global values.
+    overrides = []
+    for pname, profile in (expected.get("profiles") or {}).items():
+        if isinstance(profile, dict):
+            for section, values in CODEX.items():
+                cfg = profile.get(section)
+                if isinstance(cfg, dict):
+                    for key, value in values.items():
+                        if key in cfg and cfg[key] is not value:
+                            overrides.append(f"profiles.{pname}.{section}.{key}")
+    if overrides:
+        raise ValueError("conflicting profile overrides: " + ", ".join(overrides))
+
+    if original == expected:
+        return text
+
+    result = text
+    for section, values in CODEX.items():
+        for key, value in values.items():
+            if tomllib.loads(result).get(section, {}).get(key, None) is value:
+                continue
+            rendered = "true" if value else "false"
+            lines = result.splitlines(keepends=True)
+            header = None
+            current_is_root = True
+            root_dotted = None
+            found = None
+            end = len(lines)
+
+            keypat = rf'(?:{key}|"{key}"|\'{key}\')'
+            secpat = rf'(?:{section}|"{section}"|\'{section}\')'
+            for i, line in enumerate(lines):
+                stripped = line.strip()
+                if stripped.startswith("["):
+                    # Only treat a line as a header if parsing the prefix still
+                    # succeeds, avoiding array/string continuation lines.
+                    try:
+                        tomllib.loads("".join(lines[: i + 1]))
+                    except tomllib.TOMLDecodeError:
+                        continue
+                    if header is not None and end == len(lines):
+                        end = i
+                    current_is_root = False
+                    if re.fullmatch(rf'\[\s*{secpat}\s*\]\s*(?:#.*)?', stripped):
+                        header = i
+                        end = len(lines)
+                    continue
+                if header is not None and i > header and i < end:
+                    if re.match(rf'\s*{keypat}\s*=', line):
+                        found = i
+                if current_is_root and re.match(rf'\s*{secpat}\s*\.\s*{keypat}\s*=', line):
+                    root_dotted = i
+
+            target = found if found is not None else root_dotted
+            if target is not None:
+                m = re.match(r'(\s*[^=]+=\s*)(true|false)(.*)', lines[target], re.S)
+                if not m:
+                    raise ValueError(f"cannot safely edit {section}.{key}")
+                lines[target] = m.group(1) + rendered + m.group(3)
+                result = "".join(lines)
+            elif header is not None:
+                if not lines[header].endswith("\n"):
+                    lines[header] += "\n"
+                lines.insert(header + 1, f"{key} = {rendered}\n")
+                result = "".join(lines)
+            else:
+                sep = "" if not result or result.endswith("\n\n") else ("\n" if result.endswith("\n") else "\n\n")
+                result += f"{sep}[{section}]\n{key} = {rendered}\n"
+
+
+    if tomllib.loads(result) != expected:
+        raise ValueError("could not safely merge TOML; file left unchanged")
+    return result
+
+
+def edit_claude(text):
+    data = json.loads(text) if text.strip() else {}
+    if not isinstance(data, dict):
+        raise ValueError("settings must be a JSON object")
+    if data.get("autoMemoryEnabled") is False:
+        return text
+    expected = copy.deepcopy(data)
+    expected["autoMemoryEnabled"] = False
+    result = json.dumps(expected, indent=2, ensure_ascii=False) + "\n"
+    if not text.strip():
+        return result
+
+    # Preserve existing formatting when the key can be edited or inserted in place.
+    m = re.search(r'"autoMemoryEnabled"\s*:\s*(true|false)', text)
+    if m:
+        candidate = text[: m.start(1)] + "false" + text[m.end(1) :]
+    else:
+        idx = text.index("{") + 1
+        rest = text[idx:]
+        if data:
+            nl = "\r\n" if "\r\n" in text else "\n"
+            indent_match = re.match(r'\r?\n([ \t]+)"', rest)
+            if indent_match:
+                candidate = text[:idx] + nl + indent_match.group(1) + '"autoMemoryEnabled": false,' + rest
+            else:
+                candidate = text[:idx] + '"autoMemoryEnabled": false, ' + rest.lstrip()
+        else:
+            candidate = result
+    try:
+        if json.loads(candidate) == expected:
+            return candidate
+    except json.JSONDecodeError:
+        pass
+    return result
+
+
+def render(kind, text):
+    return edit_codex(text) if kind == "codex" else edit_claude(text)
+
+
+def apply(kind, f, mode, stamp):
+    if f.is_symlink() and not f.exists():
+        raise ValueError("dangling symlink; file left unchanged")
+    path = f.resolve() if f.is_symlink() else f
+    exists = path.exists()
+    old = path.read_bytes() if exists else b""
+    text = old.decode("utf-8")
+    new = render(kind, text)
+    if kind == "claude":
+        d = json.loads(new)
+        env = d.get("env") or {}
+        if isinstance(env, dict) and str(env.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "")) == "0":
+            raise ValueError("env.CLAUDE_CODE_DISABLE_AUTO_MEMORY=0 forces auto memory on")
+    if mode == "check":
+        print(f"{f}: {'disabled' if exists and new == text else 'NOT disabled'}")
+        return exists and new == text
+    if exists and new == text:
+        print(f"{f}: already disabled")
+        return True
+    if mode == "dry-run":
+        print(f"{f}: would {'update' if exists else 'create'}")
+        return True
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    backup = None
+    mode_bits = stat.S_IMODE(path.stat().st_mode) if exists else 0o600
+    if exists:
+        # Backups stay outside Stow checkouts and may contain local credentials.
+        backup_root = Path.home() / "dotfiles-local-backups" / "agent-memory" / stamp
+        backup_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        label = str(f).strip("/").replace("/", "__")
+        backup = backup_root / label
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(old)
+    fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as out:
+            os.fchmod(out.fileno(), mode_bits)
+            out.write(new.encode("utf-8"))
+        current = path.read_bytes() if path.exists() else b""
+        if current != old or path.exists() != exists:
+            raise ValueError("file changed concurrently; retry")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    print(f"{f}: {'updated; backup ' + str(backup) if exists else 'created (no previous file)'}")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="report whether memory is disabled")
+    group.add_argument("--dry-run", action="store_true", help="show which files would change")
+    args = parser.parse_args()
+    mode = "check" if args.check else "dry-run" if args.dry_run else "apply"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    failed = False
+    try:
+        targets = discover()
+    except Exception as e:
+        print(f"disable-agent-memory: cannot discover profiles ({type(e).__name__})", file=sys.stderr)
+        return 1
+    for kind, f in targets:
+        try:
+            if not apply(kind, f, mode, stamp):
+                failed = True
+        except Exception as e:
+            # Parser errors can include content; report only our own validation messages.
+            detail = str(e) if type(e) is ValueError else type(e).__name__
+            print(f"{f}: error: {detail}", file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
