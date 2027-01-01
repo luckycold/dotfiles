@@ -98,3 +98,21 @@ hl.workspace_rule({
   monitor = "desc:BOE NE135A1M-NY1",
   default = true,
 })
+
+-- UScreen tablet input. Both files are stowed to ~/.config/hypr. A missing
+-- uscreen.lua leaves this config alone instead of failing the Hyprland load.
+local config_home = os.getenv("XDG_CONFIG_HOME")
+if not config_home or config_home == "" then
+  local home = os.getenv("HOME")
+  if home and home ~= "" then
+    config_home = home .. "/.config"
+  end
+end
+if config_home then
+  local uscreen = config_home .. "/hypr/uscreen.lua"
+  local file = io.open(uscreen, "r")
+  if file then
+    file:close()
+    dofile(uscreen)
+  end
+end
