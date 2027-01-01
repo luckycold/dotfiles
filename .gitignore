@@ -19,6 +19,7 @@ common/.local/bin/*
 !common/.local/bin/stow-profile
 !common/.local/bin/init-env-secrets
 !common/.local/bin/update-agent-skills
+!common/.local/bin/disable-agent-memory
 !common/.local/bin/mcporter-sync
 common/.local/share/nvim
 common/.local/share

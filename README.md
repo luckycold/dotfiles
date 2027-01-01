@@ -335,16 +335,35 @@ This repo carries a fair amount of agent/LLM configuration:
 - `common/.config/opencode/opencode.json` - the main [OpenCode](https://opencode.ai) config: automatic compaction/pruning settings and the single local MCPorter aggregate bridge. It defines no default model or custom provider.
 - `common/.config/opencode/config.json` - a separate OpenCode config listing only `@mem0/opencode-plugin` and `opencode-scheduler`.
 - `common/.config/zed/settings.template.json` - Zed AI config (templated; see Secret templates), connected only to MCPorter.
-- `common/.codex/AGENTS.md` - the only tracked Codex file. There is no Codex config template: `~/.codex/config.toml` is host-local and stow, `init-env-secrets`, and `update-dotfiles` never create or modify it (see Universal MCP aggregation).
+- `common/.codex/AGENTS.md` - the only tracked Codex file. There is no Codex config template: `~/.codex/config.toml` is host-local. Stow and `init-env-secrets` never create or modify it; `update-dotfiles` merges only the agent memory settings described below (see Universal MCP aggregation).
 - `common/.config/music-assistant/config.template.json` - Omarchy Music Assistant widget and local-player config. `init-env-secrets` renders `~/.config/music-assistant/config.json`.
 - `common/.mcporter/mcporter.template.json` - the canonical [MCPorter](https://github.com/openclaw/mcporter) MCP registry. It owns all upstream server definitions.
 - `common/.local/bin/mcporter-mcp` - the aggregate stdio adapter used by OpenCode, Zed, and any client registered by hand.
+
+### Agent memory
+
+Built-in cross-session memory is disabled for Codex and Claude Code.
+`disable-agent-memory` merges these settings into the default profiles,
+existing `~/.codex-*`, `~/.codex_*`, `~/.claude-*`, and `~/.claude_*` profiles,
+profiles named by `CODEX_HOME` or `CLAUDE_CONFIG_DIR`, and profiles configured
+in T3 Code:
+
+- Codex `config.toml`: `[features] memories = false`, and `[memories]`
+  `generate_memories = false` and `use_memories = false`.
+- Claude Code `settings.json`: `"autoMemoryEnabled": false`.
+
+`update-dotfiles --yes`, interactive `update-dotfiles`, and `stow-profile`
+run it automatically. After a manual initial `stow`, run `disable-agent-memory`.
+Use `disable-agent-memory --check` to check the settings or `--dry-run` to see
+which files would change. Other settings are preserved, and changed files are
+backed up under `~/dotfiles-local-backups/agent-memory/`. Instruction files
+(`AGENTS.md` and `CLAUDE.md`) and session history are left unchanged.
 
 ### Universal MCP aggregation
 
 MCPorter is the primary MCP config path. Upstream servers are defined once, in `~/.mcporter/mcporter.json` (rendered from `common/.mcporter/mcporter.template.json`), and agents either call them with the `mcporter` CLI (`mcporter list`, `mcporter call <server.tool> key=value`) or connect to the one stdio bridge, `mcporter-mcp`, named `mcporter`. Add, change, or remove servers with `mcporter config add|remove|get|list|doctor` (OAuth with `mcporter config login`), keeping credentials as Proton Pass placeholders in the template. The tracked OpenCode and Zed configs do that. Individual agent configs must not carry direct upstream MCP definitions.
 
-Codex has no tracked config. An existing `~/.codex/config.toml` stays as it is (earlier renders already point at the bridge). On a host without one, register the bridge with `codex mcp add mcporter -- "$HOME/.local/bin/mcporter-mcp"` and keep any further settings local.
+Codex has no tracked config. An existing `~/.codex/config.toml` keeps its MCP settings (earlier renders already point at the bridge); only the settings listed under Agent memory are merged into it. On a host without one, register the bridge with `codex mcp add mcporter -- "$HOME/.local/bin/mcporter-mcp"` and keep any further settings local.
 
 Rollout from the old Codex template: pulling this change leaves a dangling `~/.codex/config.template.toml` link where `common` was stowed. `update-dotfiles` and `stow-profile` both restow (`stow -R`), which removes it. A shell still running the older `stow-profile` (`stow -S`) leaves it; remove it with `[ -L ~/.codex/config.template.toml ] && [ ! -e ~/.codex/config.template.toml ] && rm ~/.codex/config.template.toml`. A real `~/.codex/config.template.toml` file (a local override) is no longer rendered and can be deleted by hand. None of this touches `~/.codex/config.toml`; where `~/.codex` was folded into the repo, the file stays ignored at `common/.codex/config.toml`.
 

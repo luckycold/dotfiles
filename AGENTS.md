@@ -26,6 +26,7 @@
   - `test-dotfiles-update`: `bash .github/scripts/test-dotfiles-update.sh`
   - `test-git-safe-directory`: `bash .github/scripts/test-git-safe-directory.sh`
   - `test-proton-autologin`: `bash .github/scripts/test-proton-autologin.sh`
+- Agent memory: `disable-agent-memory` merges Codex and Claude Code memory settings into host-local configs. Test it with `python3 .github/scripts/test-disable-agent-memory.py`.
 - Also validate with Stow dry runs (`stow -n ...`) and reload the affected shell/config session as needed.
 
 ## Bash execution

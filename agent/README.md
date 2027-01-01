@@ -28,7 +28,8 @@ selector for `~/.mcporter/mcporter.json`, then use the `mcporter` CLI or the
 directory state. Stow ignores both, and `update-dotfiles` replaces a daemon
 symlink into this checkout with an empty mode-0700 directory. Dotfiles ship
 no Codex config; a host's `~/.codex/config.toml` is local and never touched
-by stow or `update-dotfiles`.
+by stow; `update-dotfiles` and `stow-profile` merge only the agent memory settings
+described in the main README.
 
 ## Updates
 
